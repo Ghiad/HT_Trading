@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>HT交易系统</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="frontend/style.css?v=__ASSET_VER__">
+</head>
+<body>
+<main class="wrap">
+  <header class="top">
+    <div>
+      <div class="eyebrow">HT TRADING SYSTEM · MULTI-ASSET</div>
+      <h1 class="title">HT交易系统</h1>
+      <p class="subtitle">商品期货 · 股指期货 · 国债期货 · 海外指数 · A股行业指数｜缠论 × 蔡森 × 道氏理论</p>
+    </div>
+    <div class="stamp">
+      <small class="stamp-label">最新交易日</small>
+      <strong id="asOf">—</strong>
+      <span id="generated">—</span><br>
+      多资产日K · 研究视图
+    </div>
+  </header>
+
+  <section class="hero">
+    <div class="card metric"><span>有效覆盖</span><b id="covered">—</b><small id="coverageText">—</small></div>
+    <div class="card metric"><span>偏多品种</span><b class="pos" id="longCount">—</b><small id="strongest">—</small></div>
+    <div class="card metric"><span>偏空品种</span><b class="neg" id="shortCount">—</b><small id="weakest">—</small></div>
+    <div class="card metric"><span>周期分化</span><b class="neu" id="mixedCount">—</b><small>短中长未形成同向</small></div>
+  </section>
+
+  <nav class="tabs" id="mainTabs">
+    <button class="tab active" data-sheet="tableSheet">技术分析总表</button>
+    <button class="tab" data-sheet="chartSheet">K线与框架解释</button>
+    <button class="tab" data-sheet="externalSheet">外盘数据</button>
+    <button class="tab" data-sheet="stockSheet">申万有色选股</button>
+    <button class="tab" data-sheet="allStockSheet">全行业选股</button>
+    <button class="tab" data-sheet="macroSheet">宏观分析</button>
+    <button class="tab" data-sheet="watchlistSheet" id="watchlistTabBtn">★ 我的自选</button>
+  </nav>
+
+  <section id="tableSheet" class="sheet">
+    <div class="card period-bar">
+      <span>分析周期</span>
+      <div class="period-picker" id="scorePeriods"></div>
+    </div>
+    <div class="card toolbar">
+      <div class="filters" id="filters"></div>
+      <input class="search" id="search" placeholder="搜索品种或代码">
+    </div>
+    <div class="card table-wrap" id="table"></div>
+  </section>
+
+  <section id="chartSheet" class="sheet hidden">
+    <div class="card chart-shell">
+      <div class="chart-layout">
+        <aside class="card asset-list" id="assetList"></aside>
+        <div class="chart-main">
+          <div class="card chart-controls">
+            <div class="chart-tools">
+              <div class="chart-tools" id="chartPeriods"></div>
+              <button class="btn active" id="toggleMa60Btn" title="显示/隐藏 60 周期均线">MA60</button>
+              <button class="btn active" id="toggleMacdBtn" title="显示/隐藏 MACD(12,26,9) 副图">MACD</button>
+              <button class="btn active" id="toggleLevelsBtn" title="显示/隐藏 策略防守位与结构位">防守/结构位</button>
+              <button class="btn" id="drawBtn" title="开启后在价格区按住并拖动">画趋势线</button>
+              <button class="btn" id="clearDrawBtn">清除画线</button>
+              <button class="btn star-btn" id="assetStarBtn" title="加入/移出我的自选">☆ 自选</button>
+            </div>
+            <div class="range-tools">
+              <span id="rangeLabel">—</span>
+              <input id="rangeSlider" type="range" min="0" max="0" value="0">
+              <button class="btn" id="latestBtn">回到最新</button>
+            </div>
+          </div>
+          <div class="chart-head" id="chartHead"></div>
+          <div class="kline-hud" id="chartHud"></div>
+          <div class="chart-stage" id="chartStage"></div>
+          <div class="card analysis-period">
+            <div class="period-picker" id="analysisPeriods"></div>
+          </div>
+          <div class="analysis" id="analysis"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="macroSheet" class="sheet hidden">
+    <div class="card macro-shell">
+      <div id="macroLoading" class="macro-note">点击后加载原宏观分析数据…</div>
+      <div id="macroPage"></div>
+    </div>
+  </section>
+
+  <section id="externalSheet" class="sheet hidden">
+    <div id="externalLoading" class="card stock-summary">正在加载外盘数据…</div>
+    <div id="externalPage"></div>
+  </section>
+
+  <section id="stockSheet" class="sheet hidden">
+    <div id="stockLoading" class="card stock-summary">正在加载申万有色选股结果…</div>
+    <div id="stockPage" class="hidden">
+      <div class="card stock-summary" id="stockSummary"></div>
+      <div class="card stock-quick-bar">
+        <div class="all-toolbar-row">
+          <div class="all-toolbar-left">
+            <span class="lbl">全市场个股快切</span>
+            <span id="stockQuickStatus" class="all-search-status" style="width:auto;text-align:left"></span>
+          </div>
+          <div class="all-search-wrap">
+            <div class="all-search-box">
+              <input id="stockQuickSearchInput" class="search all-stock-input" autocomplete="off" placeholder="直接输入任意A股代码/简称/拼音切换分析（如 600519、宁德）">
+              <button class="btn active" id="stockQuickAnalyzeBtn" type="button">实时分析</button>
+              <div class="all-suggest hidden" id="stockQuickSuggest"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="card chart-shell">
+        <div class="chart-layout">
+          <aside class="card asset-list stock-list" id="stockList"></aside>
+          <div class="chart-main">
+            <div class="card chart-controls">
+              <div class="chart-tools">
+                <div class="chart-tools" id="stockModes"></div>
+                <button class="btn active" id="stockMa60Btn" title="显示/隐藏 60 周期均线">MA60</button>
+                <button class="btn active" id="stockMacdBtn" title="显示/隐藏 MACD(12,26,9) 副图">MACD</button>
+                <button class="btn" id="stockDrawBtn">画趋势线</button>
+                <button class="btn" id="stockClearBtn">清除画线</button>
+                <button class="btn star-btn" id="stockStarBtn" title="加入/移出我的自选">☆ 自选</button>
+              </div>
+              <div class="range-tools">
+                <span id="stockRangeLabel">—</span>
+                <input id="stockRangeSlider" type="range" min="0" max="0" value="0">
+                <button class="btn" id="stockLatestBtn">回到最新</button>
+              </div>
+            </div>
+            <div class="chart-head" id="stockHead"></div>
+            <div class="kline-hud" id="stockHud"></div>
+            <div class="chart-stage stock-chart-stage" id="stockChart"></div>
+            <div class="analysis" id="stockAnalysis"></div>
+            <div class="card fund-card" id="stockFund"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="allStockSheet" class="sheet hidden">
+    <div id="allLoading" class="card stock-summary">正在加载全行业选股（申万31个一级行业各前20）…</div>
+    <div id="allPage" class="hidden">
+      <div class="card stock-summary" id="allSummary"></div>
+      <div class="card toolbar all-toolbar">
+        <div class="all-toolbar-row">
+          <div class="all-toolbar-left">
+            <span class="lbl">行业</span>
+            <select id="allIndustrySel" class="input"></select>
+          </div>
+          <div class="all-search-wrap">
+            <div class="all-search-box">
+              <input id="allStockSearchInput" class="search all-stock-input" autocomplete="off" placeholder="搜索全市场任意A股（代码/简称/拼音，如 000683、茅台）">
+              <button class="btn active" id="allStockAnalyzeBtn" type="button">实时分析</button>
+              <div class="all-suggest hidden" id="allStockSuggest"></div>
+            </div>
+          </div>
+        </div>
+        <div class="all-toolbar-row" style="margin-top:4px">
+          <span class="legend">严格符合 = 日线≥35 且 周K刚启动；其余为补位｜点击股票名称或上方搜索任意A股实时生成分析</span>
+          <span id="allSearchStatus" class="all-search-status"></span>
+        </div>
+      </div>
+      <div class="card all-table-wrap" id="allTable"></div>
+    </div>
+  </section>
+
+  <section id="watchlistSheet" class="sheet hidden">
+    <div class="card stock-summary" id="watchlistSummary"></div>
+    <div class="card toolbar all-toolbar">
+      <div class="all-toolbar-row">
+        <div class="filters" id="watchlistFilters">
+          <button class="btn active" data-wl-filter="all">全部自选</button>
+          <button class="btn" data-wl-filter="asset">期货与指数</button>
+          <button class="btn" data-wl-filter="stock">A股个股</button>
+        </div>
+        <div class="all-search-wrap">
+          <div class="all-search-box">
+            <input id="wlStockSearchInput" class="search all-stock-input" autocomplete="off" placeholder="搜索任意A股快速查看并加入自选（如 600519、000683）">
+            <button class="btn active" id="wlStockAnalyzeBtn" type="button">实时分析</button>
+            <div class="all-suggest hidden" id="wlStockSuggest"></div>
+          </div>
+        </div>
+      </div>
+      <span id="wlSearchStatus" class="all-search-status"></span>
+    </div>
+    <div class="card table-wrap" id="watchlistTable"></div>
+  </section>
+
+  <footer class="card foot">
+    <b>方法与边界：</b>综合分＝缠论近似结构36%＋蔡森形态/突破32%＋道氏趋势32%。总表与框架解释可在一周、一个月、一季度、半年之间切换；周K、月K由真实日K聚合。商品、股指与国债期货来自 Promax <code>fut_daily</code> 主力连续代码；申万行业来自 <code>sw_daily</code>；中证红利来自 <code>index_daily</code>；国际指数优先来自 <code>index_global</code>，费城半导体及接口空缺回退至 Yahoo Finance。计划拉取范围为2015年至今，具体起始日以实际返回为准。连续合约换月可能跳空。本页面仅供技术研究，不构成投资建议。
+  </footer>
+</main>
+<script>const DB=__DB_JSON__;window.HT_DB=DB;</script>
+<script type="module" src="frontend/app.js?v=__ASSET_VER__"></script>
+</body>
+</html>
