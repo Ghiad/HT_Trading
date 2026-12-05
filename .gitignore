@@ -1,0 +1,22 @@
+# Secrets / tokens
+.token
+*.env
+.env
+
+# Runtime caches & logs
+data/
+data_min30/
+data_stock/
+logs/
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+
+# Backups & temp files
+backup_*.html
+_syntax_check.js
+_t.py
+.DS_Store
