@@ -302,6 +302,9 @@ select.input option{background:#141c28;color:var(--text)}
 .kline-hud .k-ma60{color:#fb923c}
 .kline-hud .k-dif{color:#e7cf83}
 .kline-hud .k-dea{color:#78b7ff}
+.kline-hud .k-score-pos{color:#62d6a5;font-weight:700}
+.kline-hud .k-score-neg{color:#ff7c82;font-weight:700}
+.kline-hud .k-score-neu{color:#d2bd87;font-weight:700}
 
 .chart-stage{
   background:#0a0f16;
@@ -333,6 +336,11 @@ select.input option{background:#141c28;color:var(--text)}
 .ma60{stroke:#fb923c}
 .macd-dif{stroke:#e7cf83;stroke-width:1.3}
 .macd-dea{stroke:#78b7ff;stroke-width:1.3}
+.score-line{fill:none;stroke:#e7cf83;stroke-width:1.65;stroke-linejoin:round;stroke-linecap:round}
+.score-zero{stroke:#475569;stroke-width:1}
+.score-th-bull{stroke:#62d6a5;stroke-width:1;stroke-dasharray:4 4;opacity:.45}
+.score-th-bear{stroke:#ff7c82;stroke-width:1;stroke-dasharray:4 4;opacity:.45}
+.score-strict-dot{fill:#62d6a5;stroke:#080b11;stroke-width:1}
 .cross-line{stroke:#94a3b8;stroke-width:1;stroke-dasharray:3 3;opacity:.75}
 .cross-tag-bg{fill:#1e293b;stroke:var(--gold);stroke-width:1}
 .cross-tag-txt{fill:#f8fafc;font-size:11px;font-weight:700}
@@ -345,6 +353,33 @@ select.input option{background:#141c28;color:var(--text)}
 .analysis p{margin:0;color:#b2bdcd;font-size:15px;line-height:1.75}
 .foot{margin-top:16px;padding:18px 21px;color:var(--muted);font-size:14px;line-height:1.8}
 .foot b{color:var(--gold)}
+
+/* Historical Score Evaluation Card */
+.hist-card{margin-top:14px;padding:16px 18px}
+.hist-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.hist-head h3{margin:0;font-size:16px;color:var(--text);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.hist-head-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.hist-sub{font-size:12px;color:var(--muted)}
+.hist-kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:14px}
+.hist-kv-item{background:#0d131b;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.hist-kv-item span{display:block;font-size:11.5px;color:var(--muted)}
+.hist-kv-item b{display:block;font-size:17px;margin-top:4px;font-weight:700;color:var(--text)}
+.hist-kv-item small{display:block;font-size:11px;color:var(--muted);margin-top:3px;line-height:1.45}
+.hist-table-wrap{background:#0b1017;border:1px solid var(--line);border-radius:12px;padding:10px 12px;overflow-x:auto}
+.hist-sec-title{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;font-size:13px;font-weight:700;color:var(--gold)}
+.hist-table{width:100%;border-collapse:collapse;font-size:12.5px}
+.hist-table th,.hist-table td{padding:7px 8px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+.hist-table th{color:var(--muted);font-weight:500;background:#141c28}
+.hist-table td:first-child,.hist-table th:first-child{text-align:left}
+.hist-table tbody tr:hover{background:#131b26}
+.hist-table tbody tr.hist-cur-row{background:rgba(203,178,122,.10)}
+.hist-tag{display:inline-block;font-size:10.5px;padding:1px 6px;border-radius:999px;margin-left:5px;vertical-align:middle;font-weight:600}
+.hist-tag-cur{color:#101218;background:var(--gold)}
+.hist-tag-flip{color:#ff7c82;background:rgba(255,124,130,.15);border:1px solid rgba(255,124,130,.38)}
+.hist-tag-drop{color:#fbbf24;background:rgba(251,191,36,.14);border:1px solid rgba(251,191,36,.35)}
+.hist-tag-strict{color:#62d6a5;background:rgba(98,214,165,.14);border:1px solid rgba(98,214,165,.35)}
+.hist-tag-hi{color:var(--gold);background:rgba(203,178,122,.14);border:1px solid rgba(203,178,122,.35)}
+.hist-note{margin-top:10px;font-size:11.5px;color:var(--muted);line-height:1.6}
 
 /* Financial Visualization Card */
 .fund-card{margin-top:16px;padding:18px 20px}
@@ -494,9 +529,9 @@ select.input option{background:#141c28;color:var(--text)}
   .market-table{min-width:680px}
   .market-table.all-table{min-width:650px}
   .market-table.all-table td,.market-table.all-table th{font-size:12px;padding:6px 4px}
-  .fund-card{padding:12px}
-  .fund-table{font-size:11.5px}
-  .fund-table th,.fund-table td{padding:5px 5px}
+  .fund-card,.hist-card{padding:12px}
+  .fund-table,.hist-table{font-size:11.5px}
+  .fund-table th,.fund-table td,.hist-table th,.hist-table td{padding:5px 5px}
   .hero{grid-template-columns:1fr 1fr;gap:8px}
   .hero .metric b{font-size:22px}
   .chart-head{grid-template-columns:1fr 1fr}

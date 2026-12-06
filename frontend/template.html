@@ -64,6 +64,7 @@
               <div class="chart-tools" id="chartPeriods"></div>
               <button class="btn active" id="toggleMa60Btn" title="显示/隐藏 60 周期均线">MA60</button>
               <button class="btn active" id="toggleMacdBtn" title="显示/隐藏 MACD(12,26,9) 副图">MACD</button>
+              <button class="btn active" id="toggleHistBtn" title="显示/隐藏 历史评分轨迹副图">历史评分</button>
               <button class="btn active" id="toggleLevelsBtn" title="显示/隐藏 策略防守位与结构位">防守/结构位</button>
               <button class="btn" id="drawBtn" title="开启后在价格区按住并拖动">画趋势线</button>
               <button class="btn" id="clearDrawBtn">清除画线</button>
@@ -82,6 +83,7 @@
             <div class="period-picker" id="analysisPeriods"></div>
           </div>
           <div class="analysis" id="analysis"></div>
+          <div class="card hist-card" id="chartHistScore"></div>
         </div>
       </div>
     </div>
@@ -127,6 +129,7 @@
                 <div class="chart-tools" id="stockModes"></div>
                 <button class="btn active" id="stockMa60Btn" title="显示/隐藏 60 周期均线">MA60</button>
                 <button class="btn active" id="stockMacdBtn" title="显示/隐藏 MACD(12,26,9) 副图">MACD</button>
+                <button class="btn active" id="stockHistBtn" title="显示/隐藏 历史评分轨迹副图">历史评分</button>
                 <button class="btn" id="stockDrawBtn">画趋势线</button>
                 <button class="btn" id="stockClearBtn">清除画线</button>
                 <button class="btn star-btn" id="stockStarBtn" title="加入/移出我的自选">☆ 自选</button>
@@ -141,6 +144,7 @@
             <div class="kline-hud" id="stockHud"></div>
             <div class="chart-stage stock-chart-stage" id="stockChart"></div>
             <div class="analysis" id="stockAnalysis"></div>
+            <div class="card hist-card" id="stockHistScore"></div>
             <div class="card fund-card" id="stockFund"></div>
           </div>
         </div>

@@ -6,6 +6,7 @@
   - GET /api/stock/search?q=<代码/简称/拼音>
   - GET /api/stock/analyze?code=<6位代码>[&name=<简称>][&refresh=1]
   - GET /api/stock/bars30?code=<6位代码>
+  - GET /api/history/score?type=<asset|stock>&code=<代码>[&days=500][&refresh=1]
 
 完全复用现有评分口径（stock_algo.py）与基本面抓取（build_fundamentals.py），
 零额外 Web 框架依赖，带内存 + 磁盘短时缓存，不影响现有静态站与定时任务。
@@ -38,6 +39,7 @@ if TOOL_DIR not in sys.path:
 from config import ROOT
 import stock_algo as sa
 import build_fundamentals as bf
+import score_history as sh
 
 DATA_DIR = os.path.join(ROOT, "HT_Trading_System_data")
 ALL_SCREEN_PATH = os.path.join(DATA_DIR, "all_screen.js")
@@ -46,6 +48,7 @@ CATALOG_PATH = os.path.join(ONDEMAND_DIR, "stock_catalog.json")
 
 ANALYZE_CACHE_TTL = 1800   # 单股实时分析缓存 30 分钟
 BARS30_CACHE_TTL = 900     # 30 分钟 K 线缓存 15 分钟
+HIST_CACHE_TTL = 1800      # 历史评分回放缓存 30 分钟
 CATALOG_TTL = 86400        # 全市场股票清单缓存 24 小时
 MAX_DISK_CACHE = 300       # 磁盘最多保留 300 个按需分析缓存
 HISTORY_START = "20050101" # 长历史日K起始（覆盖20年，兼顾速度与历史完整性）
@@ -57,7 +60,9 @@ UA = (
 
 _mem_analyze = {}          # code -> (ts, payload)
 _mem_bars30 = {}           # code -> (ts, rows)
+_mem_hist = {}             # "type|code|days" -> (ts, payload)
 _code_locks = defaultdict(threading.Lock)
+_hist_locks = defaultdict(threading.Lock)
 _catalog_lock = threading.Lock()
 _catalog_list = []         # [{"code": "000001", "name": "平安银行", "market": "sz"}, ...]
 _catalog_map = {}          # code -> name
@@ -510,6 +515,52 @@ def analyze_stock(code, hint_name="", force_refresh=False):
         return payload
 
 
+def get_score_history(kind, code, days=500, force_refresh=False):
+    kind = str(kind or "").strip().lower()
+    if kind not in ("asset", "stock"):
+        raise ValueError("参数 type 必须为 asset 或 stock")
+    code = str(code or "").strip()
+    if not code:
+        raise ValueError("缺少标的代码参数 code")
+    if kind == "stock":
+        code = code.zfill(6)
+        if not is_valid_a_share(code):
+            raise ValueError(f"无效的 A 股代码：{code}")
+    days = max(120, min(800, int(days)))
+    key = f"{kind}|{code}|{days}"
+    now = time.time()
+
+    if not force_refresh:
+        mem = _mem_hist.get(key)
+        if mem and (now - mem[0]) < HIST_CACHE_TTL:
+            out = dict(mem[1])
+            out["cached"] = True
+            return out
+
+    with _hist_locks[key]:
+        if not force_refresh:
+            mem = _mem_hist.get(key)
+            if mem and (time.time() - mem[0]) < HIST_CACHE_TTL:
+                out = dict(mem[1])
+                out["cached"] = True
+                return out
+
+        if kind == "asset":
+            payload = sh.compute_asset_history(code, days=days)
+        else:
+            payload = sh.compute_stock_history(code, days=days, fetch_qfq_fn=fetch_daily_qfq)
+
+        payload["cached"] = False
+        _mem_hist[key] = (time.time(), payload)
+        # 控制内存缓存体积
+        if len(_mem_hist) > 400:
+            oldest = sorted(_mem_hist.items(), key=lambda kv: kv[1][0])[:80]
+            for k, _ in oldest:
+                _mem_hist.pop(k, None)
+        log(f"历史评分计算完成：{kind} {code}（{payload.get('obs', 0)}日，耗时{payload.get('elapsedMs', 0)}ms）")
+        return payload
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -577,6 +628,19 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json({"ok": False, "error": "该股票暂无30分钟K线数据"}, status=404)
                     return
                 self.send_json({"ok": True, "code": code, "cached": cached, "bars30": rows})
+                return
+
+            if path == "/api/history/score":
+                kind = (qs.get("type") or [""])[0].strip().lower()
+                code = (qs.get("code") or [""])[0].strip()
+                days_raw = (qs.get("days") or ["500"])[0].strip()
+                refresh = (qs.get("refresh") or ["0"])[0] in ("1", "true", "yes")
+                try:
+                    days = int(days_raw)
+                except ValueError:
+                    days = 500
+                res = get_score_history(kind, code, days=days, force_refresh=refresh)
+                self.send_json(res)
                 return
 
             self.send_json({"ok": False, "error": "Not Found"}, status=404)

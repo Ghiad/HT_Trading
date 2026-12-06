@@ -43,7 +43,14 @@ let stockScrollLatest = true;
 
 let showMa60 = true;
 let showMacd = true;
+let showHistScore = true;
 let showLevels = true;
+
+let chartHistPeriod = '一周';
+const histScoreCache = new Map();
+const histScoreInflight = new Map();
+let chartHistData = null;
+let stockHistData = null;
 
 let drag = null;
 let drawingMode = false;
@@ -216,7 +223,22 @@ function updateKlineHud(hudEl, all, ind, absIdx) {
     const hc = hist >= 0 ? '#ff7c82' : '#62d6a5';
     macdPart = `<span style="color:var(--line)">｜</span><span class="k-dif">DIF ${fmt(dif)}</span><span class="k-dea">DEA ${fmt(dea)}</span><span style="color:${hc}">MACD ${hist >= 0 ? '+' : ''}${fmt(hist)}</span>`;
   }
-  hudEl.innerHTML = row1 + `<div class="kline-hud-row">${maParts.join('')}${macdPart}</div>`;
+  let scorePart = '';
+  const sp = ind.scoreTrack?.points?.[idx];
+  if (sp && sp.val != null && Number.isFinite(Number(sp.val))) {
+    const sv = Number(sp.val);
+    const sCls = sv >= 15 ? 'k-score-pos' : sv <= -15 ? 'k-score-neg' : 'k-score-neu';
+    if (sp.type === 'asset') {
+      const subTxt = (sp.chan != null)
+        ? ` <span style="color:var(--muted)">[缠${signed(sp.chan)} 蔡${signed(sp.tsai)} 道${signed(sp.dow)}]</span>`
+        : '';
+      scorePart = `<span style="color:var(--line)">｜</span><span><span class="k-lbl">历史分(${escHtml(sp.period)})</span><b class="${sCls}">${signed(sv)}</b>${subTxt}</span>`;
+    } else {
+      const stTag = sp.strict ? ' <span class="pos">严格</span>' : '';
+      scorePart = `<span style="color:var(--line)">｜</span><span><span class="k-lbl">历史分</span><b class="${sCls}">${signed(sv)}</b> <span style="color:var(--muted)">[日${signed(sp.daily)} 周${signed(sp.weekly)}${stTag}]</span></span>`;
+    }
+  }
+  hudEl.innerHTML = row1 + `<div class="kline-hud-row">${maParts.join('')}${macdPart}${scorePart}</div>`;
 }
 
 function updateCrosshair(stageEl, hudEl, geom, all, ind, e) {
@@ -250,8 +272,18 @@ function updateCrosshair(stageEl, hudEl, geom, all, ind, e) {
     html += `<line class="cross-line" x1="${p.l}" y1="${sy.toFixed(1)}" x2="${W - p.r}" y2="${sy.toFixed(1)}"/>`;
     html += `<rect class="cross-tag-bg" x="${W - p.r + 2}" y="${(sy - 10).toFixed(1)}" width="${p.r - 4}" height="20" rx="4"/>`;
     html += `<text class="cross-tag-txt" x="${W - p.r + 7}" y="${(sy + 4).toFixed(1)}">${escHtml(pTxt)}</text>`;
+  } else if (geom.hasScorePanel && sy >= geom.scoreTop && sy <= geom.scoreBottom) {
+    const hoverScore = Math.round(100 - (sy - geom.scoreTop) / (geom.scoreBottom - geom.scoreTop) * 200);
+    html += `<line class="cross-line" x1="${p.l}" y1="${sy.toFixed(1)}" x2="${W - p.r}" y2="${sy.toFixed(1)}"/>`;
+    html += `<rect class="cross-tag-bg" x="${W - p.r + 2}" y="${(sy - 10).toFixed(1)}" width="${p.r - 4}" height="20" rx="4"/>`;
+    html += `<text class="cross-tag-txt" x="${W - p.r + 7}" y="${(sy + 4).toFixed(1)}">${signed(hoverScore)}</text>`;
   }
   html += `<circle cx="${cx.toFixed(1)}" cy="${closeY.toFixed(1)}" r="3.6" fill="#cbb27a" stroke="#080b11" stroke-width="1.4"/>`;
+  if (geom.hasScorePanel && ind.scoreTrack?.points?.[absIdx]?.val != null) {
+    const sv = Math.max(-100, Math.min(100, Number(ind.scoreTrack.points[absIdx].val)));
+    const scoreY = geom.scoreTop + (100 - sv) / 200 * (geom.scoreBottom - geom.scoreTop);
+    html += `<circle cx="${cx.toFixed(1)}" cy="${scoreY.toFixed(1)}" r="3.4" fill="#e7cf83" stroke="#080b11" stroke-width="1.3"/>`;
+  }
 
   const dateLbl = b[0].length > 10 ? b[0].slice(5, 16) : b[0];
   const tagW = Math.max(76, dateLbl.length * 7.2 + 12);
@@ -1386,19 +1418,350 @@ function renderStockFund(code) {
 }
 
 // =========================================================================
-// Shared K-line SVG Builder (Price + MA5/10/20/60 + Levels + VOL + MACD)
+// Historical Score Replay & Evaluation Card (Futures/Indices & A-Shares)
 // =========================================================================
 
-function buildKlineSvg({ label, all, bars, start, ind, lines, levels = [], clipId }) {
+function ensureScoreHistory(type, code) {
+  const key = `${type}|${code}`;
+  if (histScoreCache.has(key)) {
+    const entry = histScoreCache.get(key);
+    return entry.ok ? Promise.resolve(entry.data) : Promise.reject(new Error(entry.error));
+  }
+  if (histScoreInflight.has(key)) return histScoreInflight.get(key);
+
+  const p = fetch(`/api/history/score?type=${encodeURIComponent(type)}&code=${encodeURIComponent(code)}&days=500`)
+    .then(r => r.json().catch(() => ({ ok: false, error: '历史评分响应格式异常' })).then(d => {
+      if (!r.ok || !d.ok) throw new Error(d.error || `HTTP ${r.status}`);
+      histScoreCache.set(key, { ok: true, data: d });
+      return d;
+    }))
+    .catch(err => {
+      const msg = err?.message || String(err);
+      histScoreCache.set(key, { ok: false, error: msg });
+      throw new Error(msg);
+    })
+    .finally(() => {
+      histScoreInflight.delete(key);
+    });
+  histScoreInflight.set(key, p);
+  return p;
+}
+
+function alignScoreSeries(all, histData, mode, periodKey) {
+  if (!histData?.ok || !all?.length || mode === 'M30') return null;
+  const dates = histData.series?.dates || [];
+  if (!dates.length) return null;
+  const dMap = new Map();
+  dates.forEach((d, i) => dMap.set(d, i));
+
+  const findIdx = dStr => {
+    if (dMap.has(dStr)) return dMap.get(dStr);
+    if (mode === 'W' || mode === 'M') {
+      if (dStr < dates[0]) return -1;
+      let lo = 0, hi = dates.length - 1, ans = -1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (dates[mid] <= dStr) { ans = mid; lo = mid + 1; }
+        else hi = mid - 1;
+      }
+      return ans;
+    }
+    return -1;
+  };
+
+  const isAsset = histData.type === 'asset';
+  const scoresArr = isAsset ? (histData.series.scores?.[periodKey] || []) : (histData.series.rank || []);
+  const subObj = isAsset ? histData.series.sub?.[periodKey] : null;
+  const points = all.map(b => {
+    const hi = findIdx(String(b[0]).slice(0, 10));
+    if (hi < 0 || scoresArr[hi] == null) return null;
+    if (isAsset) {
+      return {
+        type: 'asset',
+        period: periodKey,
+        val: Number(scoresArr[hi]),
+        chan: subObj?.chan?.[hi],
+        tsai: subObj?.tsai?.[hi],
+        dow: subObj?.dow?.[hi],
+      };
+    }
+    return {
+      type: 'stock',
+      val: Number(scoresArr[hi]),
+      daily: histData.series.daily?.[hi],
+      weekly: histData.series.weekly?.[hi],
+      strict: !!histData.series.strict?.[hi],
+    };
+  });
+
+  if (!points.some(x => x != null)) return null;
+  return {
+    type: histData.type,
+    label: isAsset
+      ? `历史评分轨迹（${periodKey} · -100~+100）`
+      : '历史综合评分（-100~+100｜绿点=严格符合）',
+    points,
+    range: histData.range || [dates[0], dates.at(-1)],
+  };
+}
+
+function bucketOfScore(v) {
+  if (v == null || !Number.isFinite(Number(v))) return '';
+  const n = Number(v);
+  if (n < -50) return '[-100,-50)';
+  if (n < -15) return '[-50,-15)';
+  if (n <= 15) return '[-15,+15]';
+  if (n <= 50) return '(+15,+50]';
+  return '(+50,+100]';
+}
+
+function fmtRet(v) {
+  if (v == null || !Number.isFinite(Number(v))) return '—';
+  const n = Number(v);
+  return `${n > 0 ? '+' : ''}${n.toFixed(2)}%`;
+}
+
+function fmtWin(v) {
+  if (v == null || !Number.isFinite(Number(v))) return '—';
+  return `${Number(v).toFixed(1)}%`;
+}
+
+function retTone(v) {
+  if (v == null || !Number.isFinite(Number(v))) return '';
+  return Number(v) > 0 ? 'pos' : Number(v) < 0 ? 'neg' : 'neu';
+}
+
+function flipTone(v) {
+  if (v == null || !Number.isFinite(Number(v))) return '';
+  const n = Number(v);
+  return n >= 15 ? 'neg' : n >= 5 ? 'neu' : 'pos';
+}
+
+function renderBucketsTable(buckets, curBucket) {
+  return `<div class="hist-table-wrap">
+    <div class="hist-sec-title"><span>历史评分区间 vs 后续真实收益（零未来函数）</span><span class="hist-sub">按当日收盘评分分组，检验高分是否显著优于低分</span></div>
+    <table class="hist-table">
+      <thead><tr><th>评分区间</th><th>样本天数</th><th>5日均收益</th><th>5日胜率</th><th>20日均收益</th><th>20日胜率</th><th>20日盈亏比</th><th>20日中位MAE</th></tr></thead>
+      <tbody>${(buckets || []).map(b => {
+        const isCur = b.bucket === curBucket;
+        const d5 = b.d5 || {}, d20 = b.d20 || {};
+        const nTxt = d20.n || d5.n || 0;
+        return `<tr class="${isCur ? 'hist-cur-row' : ''}">
+          <td><b>${escHtml(b.bucket)}</b>${isCur ? '<span class="hist-tag hist-tag-cur">当前</span>' : ''}</td>
+          <td>${nTxt}</td>
+          <td class="${retTone(d5.mean)}">${fmtRet(d5.mean)}</td>
+          <td>${fmtWin(d5.win)}</td>
+          <td class="${retTone(d20.mean)}"><b>${fmtRet(d20.mean)}</b></td>
+          <td>${fmtWin(d20.win)}</td>
+          <td>${d20.plr != null ? Number(d20.plr).toFixed(2) : '—'}</td>
+          <td class="${d20.mae != null && d20.mae <= -5 ? 'neg' : ''}">${fmtRet(d20.mae)}</td>
+        </tr>`;
+      }).join('')}</tbody>
+    </table>
+  </div>`;
+}
+
+function renderAssetHistoryCard() {
+  const el = $('#chartHistScore');
+  if (!el || !current) return;
+  const d = chartHistData;
+  if (!d || d.code !== current.code) return;
+  const periods = ['总分', '一周', '一个月', '一季度', '半年'];
+  if (!d.stats?.[chartHistPeriod]) chartHistPeriod = '一周';
+  const st = d.stats[chartHistPeriod];
+  if (!st) { el.innerHTML = '<div class="hist-sub">暂无历史评分统计</div>'; return; }
+
+  const curScore = chartHistPeriod === '总分'
+    ? current.score
+    : current.periods?.[chartHistPeriod]?.composite_score;
+  const curBk = bucketOfScore(curScore);
+  const kpi5 = chartHistPeriod === '总分'
+    ? `<div class="hist-kv-item"><span>高分(≥50) 20日盈亏比</span><b>${st.high20d?.plr != null ? Number(st.high20d.plr).toFixed(2) : '—'}</b><small>20日中位最大先亏 ${fmtRet(st.high20d?.mae)}</small></div>`
+    : `<div class="hist-kv-item"><span>多头防守位20日触发率</span><b class="${st.defHit20Pct != null && st.defHit20Pct >= 65 ? 'neg' : 'neu'}">${fmtWin(st.defHit20Pct)}</b><small>偏多信号后20日内触及防守位比例</small></div>`;
+
+  const evs = st.recentEvents || [];
+  const evRows = evs.map(ev => {
+    const flipped = ev.nextScore != null && ev.nextScore < 0;
+    const dropped = !flipped && ev.nextScore != null && ev.nextScore < 15;
+    const tag = flipped
+      ? '<span class="hist-tag hist-tag-flip">次日翻负</span>'
+      : dropped ? '<span class="hist-tag hist-tag-drop">掉出偏多</span>' : '';
+    return `<tr>
+      <td>${escHtml(ev.date)}</td>
+      <td>${fmt(ev.close)}</td>
+      <td class="${cls(ev.score)}"><b>${signed(ev.score)}</b></td>
+      <td class="${ev.nextScore != null ? cls(ev.nextScore) : ''}">${ev.nextScore != null ? signed(ev.nextScore) : '—'}${tag}</td>
+      <td>${ev.streak} 天</td>
+      <td class="${retTone(ev.ret5)}">${fmtRet(ev.ret5)}</td>
+      <td class="${retTone(ev.ret20)}"><b>${fmtRet(ev.ret20)}</b></td>
+      <td class="${ev.mae20 != null && ev.mae20 <= -5 ? 'neg' : ''}">${fmtRet(ev.mae20)}</td>
+    </tr>`;
+  }).join('');
+
+  el.innerHTML = `<div class="hist-head">
+      <h3>历史评分检验 · ${escHtml(current.name)} <span class="fund-badge">零未来函数逐日回放</span></h3>
+      <div class="hist-head-right">
+        <div class="fund-tabs">${periods.map(p => `<button class="btn ${p === chartHistPeriod ? 'active' : ''}" data-asset-hist-p="${p}">${p}</button>`).join('')}</div>
+        <span class="hist-sub">${escHtml(d.range?.[0] || '')} 至 ${escHtml(d.range?.[1] || '')} · ${d.obs}日</span>
+      </div>
+    </div>
+    <div class="hist-kv">
+      <div class="hist-kv-item"><span>单日评分跳变（稳定性）</span><b>均值 ${st.meanJump} 分</b><small>90%分位跳变 ${st.p90Jump} 分（越小越稳定）</small></div>
+      <div class="hist-kv-item"><span>高分(≥50)次日翻脸率</span><b class="${flipTone(st.ge50NextNegPct)}">${fmtWin(st.ge50NextNegPct)}</b><small>次日变负｜掉出偏多 ${fmtWin(st.ge50NextDropPct)}（样本 ${st.ge50Count} 天）</small></div>
+      <div class="hist-kv-item"><span>偏多信号平均持续</span><b>${st.avgBullStreak != null ? st.avgBullStreak + ' 天' : '—'}</b><small>单次维持 ≥+15 分的平均连续天数</small></div>
+      <div class="hist-kv-item"><span>高分(≥50) 5日 / 20日收益</span><b class="${retTone(st.high20d?.mean)}">${fmtRet(st.high5d?.mean)} / ${fmtRet(st.high20d?.mean)}</b><small>胜率 ${fmtWin(st.high5d?.win)} / ${fmtWin(st.high20d?.win)}｜样本 ${st.high20d?.n || 0} 天</small></div>
+      ${kpi5}
+    </div>
+    ${renderBucketsTable(st.buckets, curBk)}
+    <details class="fund-details">
+      <summary>查看最近 ${evs.length} 次高分（≥50）新触发实绩与次日变化</summary>
+      <div style="overflow:auto;margin-top:8px"><table class="hist-table">
+        <thead><tr><th>触发日期</th><th>触发收盘</th><th>触发分</th><th>次日分</th><th>偏多持续</th><th>5日收益</th><th>20日收益</th><th>20日最大先亏</th></tr></thead>
+        <tbody>${evRows || '<tr><td colspan="8" style="text-align:center;color:var(--muted)">近 500 个交易日内未出现 ≥50 分的新触发信号</td></tr>'}</tbody>
+      </table></div>
+    </details>
+    <div class="hist-note">说明：每个历史日期仅使用当日及之前 K 线严格重算评分（零未来函数）；最大先亏（MAE）＝信号触发后 20 个交易日内最低价相对触发收盘价的最大回撤中位数。</div>`;
+
+  el.querySelectorAll('[data-asset-hist-p]').forEach(b => {
+    b.onclick = () => {
+      chartHistPeriod = b.dataset.assetHistP;
+      if (PERIODS.includes(chartHistPeriod)) {
+        analysisPeriod = chartHistPeriod;
+        document.querySelectorAll('[data-analysis-period]').forEach(x => x.classList.toggle('active', x.dataset.analysisPeriod === analysisPeriod));
+        renderAnalysis();
+      }
+      renderAssetHistoryCard();
+      drawChart();
+    };
+  });
+}
+
+function loadAndRenderAssetHistory(item) {
+  const el = $('#chartHistScore');
+  if (!el || !item) return;
+  const key = `asset|${item.code}`;
+  const cached = histScoreCache.get(key);
+  if (cached?.ok) {
+    chartHistData = cached.data;
+    renderAssetHistoryCard();
+    return;
+  }
+  chartHistData = null;
+  el.innerHTML = `<div class="hist-head"><h3>历史评分检验 · ${escHtml(item.name)} <span class="fund-badge">计算中</span></h3><span class="hist-sub">正在逐日无未来函数回放近 500 个交易日历史评分…</span></div>`;
+  ensureScoreHistory('asset', item.code).then(data => {
+    if (!current || current.code !== item.code) return;
+    chartHistData = data;
+    renderAssetHistoryCard();
+    drawChart();
+  }).catch(err => {
+    if (!current || current.code !== item.code) return;
+    el.innerHTML = `<div class="hist-head"><h3>历史评分检验 · ${escHtml(item.name)}</h3><span class="hist-sub">暂不可用：${escHtml(err.message)}</span></div>`;
+  });
+}
+
+function renderStockHistoryCard() {
+  const el = $('#stockHistScore');
+  if (!el || !stockCurrent) return;
+  const d = stockHistData;
+  if (!d || d.code !== stockCurrent.code) return;
+  const st = d.stats;
+  if (!st) { el.innerHTML = '<div class="hist-sub">暂无历史评分统计</div>'; return; }
+
+  const curBk = bucketOfScore(stockCurrent.rankScore);
+  const evs = st.recentEvents || [];
+  const evRows = evs.map(ev => {
+    const flipped = (ev.nextScore != null && ev.nextScore < 0) || (ev.nextDaily != null && ev.nextDaily < 0);
+    const dropped = !flipped && ev.nextScore != null && ev.nextScore < 15;
+    const tag = flipped
+      ? '<span class="hist-tag hist-tag-flip">次日翻负</span>'
+      : dropped ? '<span class="hist-tag hist-tag-drop">次日回落</span>' : '';
+    const typeTag = ev.strict
+      ? '<span class="hist-tag hist-tag-strict">严格符合</span>'
+      : '<span class="hist-tag hist-tag-hi">高分≥50</span>';
+    return `<tr>
+      <td>${escHtml(ev.date)}</td>
+      <td>${typeTag}</td>
+      <td>${fmt(ev.close)}</td>
+      <td class="${cls(ev.score)}"><b>${signed(ev.score)}</b> <small style="color:var(--muted)">(${signed(ev.daily)}/${signed(ev.weekly)})</small></td>
+      <td class="${ev.nextScore != null ? cls(ev.nextScore) : ''}">${ev.nextScore != null ? signed(ev.nextScore) : '—'}${ev.nextDaily != null ? ` <small style="color:var(--muted)">(日${signed(ev.nextDaily)})</small>` : ''}${tag}</td>
+      <td>${ev.streak} 天</td>
+      <td class="${retTone(ev.ret5)}">${fmtRet(ev.ret5)}</td>
+      <td class="${retTone(ev.ret20)}"><b>${fmtRet(ev.ret20)}</b></td>
+      <td class="${ev.mae20 != null && ev.mae20 <= -5 ? 'neg' : ''}">${fmtRet(ev.mae20)}</td>
+    </tr>`;
+  }).join('');
+
+  el.innerHTML = `<div class="hist-head">
+      <h3>历史评分检验 · ${escHtml(stockCurrent.name)}（${escHtml(stockCurrent.code)}） <span class="fund-badge">零未来函数逐日回放</span></h3>
+      <span class="hist-sub">${escHtml(d.range?.[0] || '')} 至 ${escHtml(d.range?.[1] || '')} · 共 ${d.obs} 个交易日</span>
+    </div>
+    <div class="hist-kv">
+      <div class="hist-kv-item"><span>综合 / 日线单日跳变</span><b>${st.meanJump} / ${st.dailyMeanJump} 分</b><small>P90 跳变 ${st.p90Jump} / ${st.dailyP90Jump} 分</small></div>
+      <div class="hist-kv-item"><span>严格符合次日掉出率</span><b class="${flipTone(st.strictDropNextPct)}">${fmtWin(st.strictDropNextPct)}</b><small>次日日线翻负 ${fmtWin(st.strictNextDNegPct)}｜平均持续 ${st.avgStrictStreak != null ? st.avgStrictStreak + '天' : '—'}</small></div>
+      <div class="hist-kv-item"><span>严格符合 5日 / 20日收益</span><b class="${retTone(st.strict20d?.mean)}">${fmtRet(st.strict5d?.mean)} / ${fmtRet(st.strict20d?.mean)}</b><small>胜率 ${fmtWin(st.strict5d?.win)} / ${fmtWin(st.strict20d?.win)}｜样本 ${st.strictCount} 天</small></div>
+      <div class="hist-kv-item"><span>高分(≥50) 20日收益 / 胜率</span><b class="${retTone(st.high20d?.mean)}">${fmtRet(st.high20d?.mean)}</b><small>胜率 ${fmtWin(st.high20d?.win)}｜盈亏比 ${st.high20d?.plr != null ? Number(st.high20d.plr).toFixed(2) : '—'}｜样本 ${st.high20d?.n || 0} 天</small></div>
+      <div class="hist-kv-item"><span>高分(≥50) 20日中位MAE</span><b class="${st.high20d?.mae != null && st.high20d.mae <= -5 ? 'neg' : ''}">${fmtRet(st.high20d?.mae)}</b><small>高分次日翻负 ${fmtWin(st.hiNextNegPct)}（掉出偏多 ${fmtWin(st.hiNextDropPct)}）</small></div>
+    </div>
+    ${renderBucketsTable(st.buckets, curBk)}
+    <details class="fund-details">
+      <summary>查看最近 ${evs.length} 次启动信号触发实绩与次日变化</summary>
+      <div style="overflow:auto;margin-top:8px"><table class="hist-table">
+        <thead><tr><th>触发日期</th><th>信号类型</th><th>触发收盘</th><th>触发分(日/周)</th><th>次日分(日)</th><th>持续天数</th><th>5日收益</th><th>20日收益</th><th>20日最大先亏</th></tr></thead>
+        <tbody>${evRows || '<tr><td colspan="9" style="text-align:center;color:var(--muted)">近 500 个交易日内未出现严格符合或 ≥50 分的高分触发信号</td></tr>'}</tbody>
+      </table></div>
+    </details>
+    <div class="hist-note">说明：每个历史日期严格截断当日及之前前复权日K，按相同 stock_algo 规则重算综合分/日线分/周线分/严格符合标记（零未来函数）；K线下方副图绿点即历史严格符合触发日。</div>`;
+}
+
+function loadAndRenderStockHistory(item) {
+  const el = $('#stockHistScore');
+  if (!el || !item) return;
+  const key = `stock|${item.code}`;
+  const cached = histScoreCache.get(key);
+  if (cached?.ok) {
+    stockHistData = cached.data;
+    renderStockHistoryCard();
+    return;
+  }
+  stockHistData = null;
+  el.innerHTML = `<div class="hist-head"><h3>历史评分检验 · ${escHtml(item.name)} <span class="fund-badge">计算中</span></h3><span class="hist-sub">正在逐日无未来函数回放近 500 个交易日历史评分…</span></div>`;
+  ensureScoreHistory('stock', item.code).then(data => {
+    if (!stockCurrent || stockCurrent.code !== item.code) return;
+    stockHistData = data;
+    renderStockHistoryCard();
+    if (stockCurrent?.bars?.length) drawStockChart();
+  }).catch(err => {
+    if (!stockCurrent || stockCurrent.code !== item.code) return;
+    el.innerHTML = `<div class="hist-head"><h3>历史评分检验 · ${escHtml(item.name)}</h3><span class="hist-sub">暂不可用：${escHtml(err.message)}</span></div>`;
+  });
+}
+
+// =========================================================================
+// Shared K-line SVG Builder (Price + MA5/10/20/60 + Levels + VOL + MACD + Score)
+// =========================================================================
+
+function buildKlineSvg({ label, all, bars, start, ind, lines, levels = [], clipId, scoreTrack = null }) {
   const W = 1200;
-  const H = showMacd ? 665 : 560;
+  const hasScorePanel = !!(showHistScore && scoreTrack && scoreTrack.points?.some(x => x != null));
   const p = { l: 55, r: 86, t: 22 };
-  const priceBottom = showMacd ? 368 : 390;
-  const volTop = showMacd ? 396 : 420;
-  const volBottom = showMacd ? 484 : 520;
-  const macdTop = 516;
-  const macdBottom = 626;
-  const plotBottom = showMacd ? macdBottom : volBottom;
+  const priceBottom = (showMacd && hasScorePanel) ? 348 : ((showMacd || hasScorePanel) ? 368 : 390);
+  const volTop = priceBottom + 28;
+  const volBottom = volTop + ((showMacd || hasScorePanel) ? 84 : 102);
+  let cursor = volBottom;
+  let macdTop = 0, macdBottom = 0;
+  if (showMacd) {
+    macdTop = cursor + 30;
+    macdBottom = macdTop + 102;
+    cursor = macdBottom;
+  }
+  let scoreTop = 0, scoreBottom = 0;
+  if (hasScorePanel) {
+    scoreTop = cursor + 30;
+    scoreBottom = scoreTop + 104;
+    cursor = scoreBottom;
+  }
+  const plotBottom = cursor;
+  const H = plotBottom + 36;
 
   const support = Math.min(...bars.map(x => x[3]));
   const resistance = Math.max(...bars.map(x => x[2]));
@@ -1526,6 +1889,60 @@ function buildKlineSvg({ label, all, bars, start, ind, lines, levels = [], clipI
     if (dDea) svg += `<path class="macd-dea" d="${dDea}"/>`;
   }
 
+  // Historical Score Subpanel (-100 ~ +100)
+  if (hasScorePanel) {
+    const sY = v => {
+      const clamped = Math.max(-100, Math.min(100, Number(v)));
+      return scoreTop + (100 - clamped) / 200 * (scoreBottom - scoreTop);
+    };
+    const sZero = sY(0);
+    const sPos15 = sY(15);
+    const sNeg15 = sY(-15);
+    const sPos50 = sY(50);
+    const sNeg50 = sY(-50);
+
+    svg += `<line class="volume-separator" x1="${p.l}" y1="${scoreTop - 10}" x2="${W - p.r}" y2="${scoreTop - 10}"/>`;
+    svg += `<text class="axis" x="${p.l}" y="${scoreTop - 15}">${escHtml(scoreTrack.label || '历史评分')}</text>`;
+    svg += `<line class="gridline" x1="${p.l}" y1="${scoreTop}" x2="${W - p.r}" y2="${scoreTop}"/>`;
+    svg += `<line class="gridline" x1="${p.l}" y1="${sPos50.toFixed(1)}" x2="${W - p.r}" y2="${sPos50.toFixed(1)}" opacity="0.55"/>`;
+    svg += `<line class="score-zero" x1="${p.l}" y1="${sZero.toFixed(1)}" x2="${W - p.r}" y2="${sZero.toFixed(1)}"/>`;
+    svg += `<line class="gridline" x1="${p.l}" y1="${sNeg50.toFixed(1)}" x2="${W - p.r}" y2="${sNeg50.toFixed(1)}" opacity="0.55"/>`;
+    svg += `<line class="gridline" x1="${p.l}" y1="${scoreBottom}" x2="${W - p.r}" y2="${scoreBottom}"/>`;
+    svg += `<line class="score-th-bull" x1="${p.l}" y1="${sPos15.toFixed(1)}" x2="${W - p.r}" y2="${sPos15.toFixed(1)}"/>`;
+    svg += `<line class="score-th-bear" x1="${p.l}" y1="${sNeg15.toFixed(1)}" x2="${W - p.r}" y2="${sNeg15.toFixed(1)}"/>`;
+    svg += `<text class="axis" x="${W - p.r + 7}" y="${scoreTop + 5}">+100</text>`;
+    svg += `<text class="axis" x="${W - p.r + 7}" y="${(sPos50 + 4).toFixed(1)}">+50</text>`;
+    svg += `<text class="axis" x="${W - p.r + 7}" y="${(sZero + 4).toFixed(1)}">0</text>`;
+    svg += `<text class="axis" x="${W - p.r + 7}" y="${(sNeg50 + 4).toFixed(1)}">-50</text>`;
+    svg += `<text class="axis" x="${W - p.r + 7}" y="${scoreBottom + 3}">-100</text>`;
+
+    let scorePath = '';
+    let visScoreCnt = 0;
+    let strictDots = '';
+    const barW = Math.max(1.2, cw * 0.72);
+    bars.forEach((_, i) => {
+      const pt = scoreTrack.points[start + i];
+      if (!pt || pt.val == null || !Number.isFinite(Number(pt.val))) return;
+      visScoreCnt += 1;
+      const sv = Number(pt.val);
+      const xx = x(i);
+      const yy = sY(sv);
+      const bTop = Math.min(yy, sZero);
+      const bH = Math.max(1, Math.abs(yy - sZero));
+      const col = sv >= 15 ? '#62d6a5' : sv <= -15 ? '#ff7c82' : '#d2bd87';
+      svg += `<rect x="${(xx - barW / 2).toFixed(1)}" y="${bTop.toFixed(1)}" width="${barW.toFixed(1)}" height="${bH.toFixed(1)}" fill="${col}" opacity="0.24"/>`;
+      scorePath += `${scorePath ? 'L' : 'M'}${xx.toFixed(1)} ${yy.toFixed(1)}`;
+      if (pt.strict) {
+        strictDots += `<circle class="score-strict-dot" cx="${xx.toFixed(1)}" cy="${yy.toFixed(1)}" r="2.7"/>`;
+      }
+    });
+    if (scorePath) svg += `<path class="score-line" d="${scorePath}"/>`;
+    if (strictDots) svg += strictDots;
+    if (!visScoreCnt && scoreTrack.range) {
+      svg += `<text class="axis" x="${((p.l + W - p.r) / 2).toFixed(1)}" y="${(sZero + 4).toFixed(1)}" text-anchor="middle">历史评分回放覆盖 ${escHtml(scoreTrack.range[0])} 至 ${escHtml(scoreTrack.range[1])}（向右拖动查看）</text>`;
+    }
+  }
+
   // Drawn Trendlines
   svg += `<g clip-path="url(#${clipId})">`;
   for (const l of lines) {
@@ -1539,7 +1956,11 @@ function buildKlineSvg({ label, all, bars, start, ind, lines, levels = [], clipI
     svg,
     support,
     resistance,
-    geom: { W, H, p, priceBottom, pb: priceBottom, plotBottom, lo, hi, step, start, visLen: bars.length, allLength: all.length },
+    geom: {
+      W, H, p, priceBottom, pb: priceBottom, plotBottom,
+      hasScorePanel, scoreTop, scoreBottom,
+      lo, hi, step, start, visLen: bars.length, allLength: all.length,
+    },
   };
 }
 
@@ -1645,6 +2066,7 @@ function renderStockPage() {
 
   syncIndicatorButtons();
   syncWatchlistUI();
+  loadAndRenderStockHistory(stockCurrent);
   ensureStockBars(stockCurrent).then(drawStockChart).catch(e => { $('#stockChart').textContent = e.message; });
   renderStockFund(stockCurrent.code);
 }
@@ -1687,19 +2109,24 @@ function drawStockChart() {
   if (!bars.length) { $('#stockChart').textContent = '暂无K线数据'; return; }
   const sv = stockView[stockMode];
 
+  const sScoreTrack = (stockHistData && stockHistData.code === stockCurrent.code)
+    ? alignScoreSeries(all, stockHistData, stockMode, null)
+    : null;
+
   stockIndicators = {
     ma5: movingAverage(all, 5),
     ma10: movingAverage(all, 10),
     ma20: movingAverage(all, 20),
     ma60: movingAverage(all, 60),
     macd: calcMACD(all),
+    scoreTrack: sScoreTrack,
   };
 
   const lines = [...(stockLines[stockCurrent.code + '|' + stockMode] || []), ...(stockDraft ? [stockDraft] : [])];
   const modeLab = stockMode === 'D' ? '日K' : stockMode === 'W' ? '周K' : stockMode === 'M30' ? '30分K' : '月K';
   const built = buildKlineSvg({
     label: `${stockCurrent.name}${modeLab}`,
-    all, bars, start: sv.start, ind: stockIndicators, lines, levels: [], clipId: 'stockClip',
+    all, bars, start: sv.start, ind: stockIndicators, lines, levels: [], clipId: 'stockClip', scoreTrack: sScoreTrack,
   });
   stockGeom = built.geom;
   $('#stockChart').innerHTML = built.svg;
@@ -1856,6 +2283,7 @@ function syncM30Btn() {
 function syncIndicatorButtons() {
   ['#toggleMa60Btn', '#stockMa60Btn'].forEach(s => $(s)?.classList.toggle('active', showMa60));
   ['#toggleMacdBtn', '#stockMacdBtn'].forEach(s => $(s)?.classList.toggle('active', showMacd));
+  ['#toggleHistBtn', '#stockHistBtn'].forEach(s => $(s)?.classList.toggle('active', showHistScore));
   $('#toggleLevelsBtn')?.classList.toggle('active', showLevels);
 }
 
@@ -1880,12 +2308,17 @@ function drawChart() {
   if (!bars.length) { $('#chartStage').textContent = '暂无K线数据'; return; }
   const v = view[chartMode];
 
+  const aScoreTrack = (chartHistData && chartHistData.code === current.code)
+    ? alignScoreSeries(all, chartHistData, chartMode, chartHistPeriod)
+    : null;
+
   chartIndicators = {
     ma5: movingAverage(all, 5),
     ma10: movingAverage(all, 10),
     ma20: movingAverage(all, 20),
     ma60: movingAverage(all, 60),
     macd: calcMACD(all),
+    scoreTrack: aScoreTrack,
   };
 
   const levels = [];
@@ -1901,7 +2334,7 @@ function drawChart() {
   const label = chartMode === 'D' ? '日K' : chartMode === 'W' ? '周K' : chartMode === 'M30' ? '30分钟K' : '月K';
   const built = buildKlineSvg({
     label: `${current.name}${label}`,
-    all, bars, start: v.start, ind: chartIndicators, lines, levels, clipId: 'priceClip',
+    all, bars, start: v.start, ind: chartIndicators, lines, levels, clipId: 'priceClip', scoreTrack: aScoreTrack,
   });
   chartGeom = built.geom;
   $('#chartStage').innerHTML = built.svg;
@@ -1927,6 +2360,7 @@ function drawChart() {
 function renderChart(withList = false) {
   if (!current) return;
   if (withList) renderAssetList();
+  loadAndRenderAssetHistory(current);
   drawChart();
   renderAnalysis();
 }
@@ -1951,6 +2385,8 @@ $('#toggleMa60Btn').onclick = () => { showMa60 = !showMa60; syncIndicatorButtons
 $('#stockMa60Btn').onclick = () => { showMa60 = !showMa60; syncIndicatorButtons(); if (stockCurrent?.bars) drawStockChart(); if (current?.bars) drawChart(); };
 $('#toggleMacdBtn').onclick = () => { showMacd = !showMacd; syncIndicatorButtons(); drawChart(); if (stockCurrent?.bars) drawStockChart(); };
 $('#stockMacdBtn').onclick = () => { showMacd = !showMacd; syncIndicatorButtons(); if (stockCurrent?.bars) drawStockChart(); if (current?.bars) drawChart(); };
+$('#toggleHistBtn').onclick = () => { showHistScore = !showHistScore; syncIndicatorButtons(); drawChart(); if (stockCurrent?.bars) drawStockChart(); };
+$('#stockHistBtn').onclick = () => { showHistScore = !showHistScore; syncIndicatorButtons(); if (stockCurrent?.bars) drawStockChart(); if (current?.bars) drawChart(); };
 $('#toggleLevelsBtn').onclick = () => { showLevels = !showLevels; syncIndicatorButtons(); drawChart(); };
 
 $('#assetStarBtn').onclick = () => {
@@ -2015,9 +2451,11 @@ $('#analysisPeriods').onclick = e => {
   const b = e.target.closest('[data-analysis-period]');
   if (!b) return;
   analysisPeriod = b.dataset.analysisPeriod;
+  chartHistPeriod = analysisPeriod;
   document.querySelectorAll('[data-analysis-period]').forEach(x => x.classList.toggle('active', x === b));
   renderAnalysis();
-  if (showLevels) drawChart();
+  renderAssetHistoryCard();
+  drawChart();
 };
 
 $('#rangeSlider').oninput = e => { view[chartMode].start = Number(e.target.value); drawChart(); };
