@@ -335,6 +335,7 @@ function syncWatchlistUI() {
 
   const aBtn = $('#assetStarBtn');
   if (aBtn && current) {
+    aBtn.classList.toggle('hidden', current.source === 'bt');
     const on = isStarred('asset', current.code);
     aBtn.classList.toggle('starred', on);
     aBtn.textContent = on ? '★ 已自选' : '☆ 自选';
@@ -546,6 +547,8 @@ async function openSheet(sheetId) {
     } catch (e) {
       $('#allLoading').textContent = '全行业选股读取失败：' + e.message;
     }
+  } else if (sheetId === 'btSheet') {
+    renderBacktest();
   } else if (sheetId === 'watchlistSheet') {
     renderWatchlistPage();
   }
@@ -566,6 +569,7 @@ $('#table').onclick = e => {
   if (!b) return;
   const chosen = valid.find(x => x.code === b.dataset.openChart);
   if (!chosen) return;
+  window.btMarks = null;
   current = chosen;
   resetView();
   openSheet('chartSheet');
@@ -627,12 +631,377 @@ function renderExternalPage() {
     </table></div>`;
   document.querySelectorAll('[data-external-code]').forEach(b => {
     b.onclick = () => {
+      window.btMarks = null;
       current = d.items.find(x => x.code === b.dataset.externalCode);
       chartMode = 'D';
       resetView();
       openSheet('chartSheet');
     };
   });
+}
+
+// =========================================================================
+// Strategy Backtest Page (btSheet)
+// =========================================================================
+
+let btCache = null;
+let btNamesLoaded = false;
+let btDateList = [];
+let btDateIdx = 0;
+let btTipEl = null;
+window.stockNames = window.stockNames || {};
+
+function ensureBtStockNames() {
+  if (btNamesLoaded && Object.keys(window.stockNames).length) return Promise.resolve(window.stockNames);
+  return fetch('backtest_data/stock_names.json?v=2')
+    .then(r => (r.ok ? r.json() : {}))
+    .then(m => { window.stockNames = m || {}; btNamesLoaded = true; return window.stockNames; })
+    .catch(() => window.stockNames);
+}
+
+function loadBacktest() {
+  if (btCache) return Promise.resolve(btCache);
+  return fetch('backtest_data/backtest_result.json?v=' + Date.now())
+    .then(r => {
+      if (!r.ok) throw new Error('尚未生成回测结果（服务器还没跑完）');
+      return r.json();
+    })
+    .then(d => { btCache = d; window.btCache = d; return d; });
+}
+
+function btTip() {
+  if (!btTipEl) {
+    btTipEl = document.createElement('div');
+    btTipEl.id = 'btTip';
+    btTipEl.style.cssText = 'position:fixed;pointer-events:none;background:rgba(16,21,30,.97);border:1px solid #263244;border-radius:8px;padding:8px 11px;font-size:12px;color:#edf1f7;z-index:99999;display:none;white-space:nowrap;line-height:1.6;box-shadow:0 6px 20px rgba(0,0,0,.5)';
+    document.body.appendChild(btTipEl);
+  }
+  return btTipEl;
+}
+
+function btAttachHover(svg, W, H, pl, pr, n, dates, series, valFmt) {
+  if (!svg || !n) return;
+  let cross = svg.querySelector('.bt-cross');
+  if (!cross) {
+    cross = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    cross.setAttribute('class', 'bt-cross');
+    cross.setAttribute('y1', 8);
+    cross.setAttribute('y2', H - 8);
+    cross.setAttribute('stroke', '#cbb27a');
+    cross.setAttribute('stroke-dasharray', '3 3');
+    cross.setAttribute('stroke-width', '1');
+    cross.style.display = 'none';
+    svg.appendChild(cross);
+  }
+  const tip = btTip();
+  svg.addEventListener('mousemove', e => {
+    const r = svg.getBoundingClientRect();
+    const sx = (e.clientX - r.left) / r.width * W;
+    const step = (W - pl - pr) / n;
+    let i = Math.round((sx - pl) / step - 0.5);
+    i = Math.max(0, Math.min(n - 1, i));
+    const xp = pl + (i + 0.5) * step;
+    cross.setAttribute('x1', xp);
+    cross.setAttribute('x2', xp);
+    cross.style.display = '';
+    let html = `<b style="color:#cbb27a">${escHtml(dates[i])}</b>`;
+    series.forEach(sv => {
+      const v = sv.arr[i];
+      if (v === undefined || v === null) return;
+      html += `<br><span style="color:${sv.color}">●</span> ${escHtml(sv.name)}: <b>${valFmt(v)}</b>`;
+    });
+    tip.innerHTML = html;
+    tip.style.display = 'block';
+    const tw = tip.offsetWidth || 120;
+    tip.style.left = Math.min(e.clientX + 14, window.innerWidth - tw - 12) + 'px';
+    tip.style.top = (e.clientY + 16) + 'px';
+  });
+  svg.addEventListener('mouseleave', () => {
+    tip.style.display = 'none';
+    cross.style.display = 'none';
+  });
+}
+
+function renderBacktest() {
+  const el = $('#btStats');
+  if (!el) return;
+  el.innerHTML = '<div class="card metric"><span>状态</span><b>加载中…</b></div>';
+  Promise.all([ensureBtStockNames(), loadBacktest()]).then(([, d]) => {
+    const s = d.summary || {};
+    const descEl = $('#btHeadDesc');
+    if (descEl && s.start && s.end) {
+      descEl.textContent = `全A股（申万31行业）＋ 核心ETF｜${s.start} 至 ${s.end}｜周度选股、每日管仓、T+1开盘成交｜单股上限15%、初始5%、最多30只`;
+    }
+    const P = v => (Number(v) * 100).toFixed(1) + '%';
+    const C = v => Number(v) >= 0 ? '#ff7c82' : '#62d6a5';
+    el.innerHTML = '<div class="bt-kpi">' + [
+      ['总收益', P(s.total_return), C(s.total_return)],
+      ['年化收益', P(s.annual), C(s.annual)],
+      ['最大回撤', P(s.mdd), '#62d6a5'],
+      ['夏普比率', s.sharpe, 'var(--text)'],
+      ['期末净值', s.final_nav, 'var(--gold)'],
+      ['年化波动', P(s.vol), 'var(--muted)'],
+      ['日胜率', P(s.win_days), 'var(--text)'],
+      ['交易次数', s.trades, 'var(--text)'],
+    ].map(x => `<div class="cell"><span>${x[0]}</span><b style="color:${x[2]}">${x[1]}</b></div>`).join('') + '</div>';
+    drawBtChart(d.nav || [], d.bench || []);
+    drawBtEtfPos(d.nav || []);
+    renderBtTrades(d.trades || []);
+    initBtCalendar(d);
+  }).catch(e => {
+    el.innerHTML = `<div class="card metric"><span>状态</span><b style="color:#62d6a5">${escHtml(e.message)}</b></div>`;
+  });
+}
+
+function drawBtChart(nav, bench) {
+  const box = $('#btChart');
+  if (!box) return;
+  if (!nav || nav.length < 2) { box.textContent = '暂无回测数据'; return; }
+  const W = 1200, H = 380, p = { l: 62, r: 22, t: 18, b: 34 }, n = nav.length;
+  const all = nav.map(x => x.nav).concat((bench || []).map(x => x.nav));
+  const mn = Math.min(...all), mx = Math.max(...all);
+  const lo = mn - (mx - mn) * 0.06, hi = mx + (mx - mn) * 0.06;
+  const X = i => p.l + (i / (n - 1)) * (W - p.l - p.r);
+  const Y = v => p.t + (1 - (v - lo) / (hi - lo || 1)) * (H - p.t - p.b);
+  let g = '';
+  for (let k = 0; k <= 4; k++) {
+    const v = lo + (hi - lo) * k / 4, yy = Y(v);
+    g += `<line x1="${p.l}" y1="${yy.toFixed(1)}" x2="${W - p.r}" y2="${yy.toFixed(1)}" stroke="#1e2836"/><text x="${p.l - 8}" y="${(yy + 4).toFixed(1)}" fill="#8f9bad" font-size="11" text-anchor="end">${v.toFixed(2)}</text>`;
+  }
+  [0, Math.floor(n / 3), Math.floor(n * 2 / 3), n - 1].forEach(i => {
+    const anc = i === 0 ? 'start' : (i === n - 1 ? 'end' : 'middle');
+    if (nav[i]) g += `<text x="${X(i).toFixed(1)}" y="${H - 9}" fill="#8f9bad" font-size="11" text-anchor="${anc}">${escHtml(nav[i].date)}</text>`;
+  });
+  const dline = nav.map((x, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(x.nav).toFixed(1)}`).join('');
+  g += `<path d="${dline}L${X(n - 1).toFixed(1)},${H - p.b}L${p.l},${H - p.b}Z" fill="rgba(203,178,122,.075)"/><path d="${dline}" fill="none" stroke="#cbb27a" stroke-width="2"/>`;
+  if (bench && bench.length > 1) {
+    const bl = bench.map((x, i) => `${i ? 'L' : 'M'}${(p.l + (i / (bench.length - 1)) * (W - p.l - p.r)).toFixed(1)},${Y(x.nav).toFixed(1)}`).join('');
+    g += `<path d="${bl}" fill="none" stroke="#5a6b80" stroke-width="1.4" stroke-dasharray="4 3"/>`;
+  }
+  box.innerHTML = `<div class="bt-legend"><span><i style="background:#cbb27a"></i>策略净值</span><span><i style="background:#5a6b80"></i>沪深300</span></div><svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto">${g}</svg>`;
+  try {
+    const bm = {};
+    (bench || []).forEach(x => { bm[x.date] = x.nav; });
+    btAttachHover(
+      box.querySelector('svg'), W, H, p.l, p.r, n,
+      nav.map(x => x.date),
+      [{ name: '策略净值', color: '#cbb27a', arr: nav.map(x => x.nav) }, { name: '沪深300', color: '#5a6b80', arr: nav.map(x => bm[x.date]) }],
+      v => Number(v).toFixed(3),
+    );
+  } catch (_) {}
+}
+
+function btPosChart(boxId, nav, series, fixedMax, isExp) {
+  const box = $('#' + boxId);
+  if (!box || !nav.length) return;
+  const W = 1200, H = 230, p = { l: 52, r: 16, t: 12, b: 24 }, n = nav.length;
+  const val = (x, s) => (isExp ? (x.exp || 0) : ((x.w || {})[s.k] || 0));
+  let hi = fixedMax || 0.02;
+  if (!fixedMax) {
+    series.forEach(s => nav.forEach(x => { const v = val(x, s); if (v > hi) hi = v; }));
+    hi = Math.min(1, Math.ceil(hi * 20) / 20);
+  }
+  const X = i => p.l + i * ((W - p.l - p.r) / n);
+  const Y = v => p.t + (1 - v / hi) * (H - p.t - p.b);
+  let g = '';
+  for (let k = 0; k <= 4; k++) {
+    const v = hi * k / 4, yy = Y(v);
+    g += `<line x1="${p.l}" y1="${yy.toFixed(1)}" x2="${W - p.r}" y2="${yy.toFixed(1)}" stroke="#1e2836"/><text x="${p.l - 6}" y="${(yy + 4).toFixed(1)}" fill="#8f9bad" font-size="11" text-anchor="end">${(v * 100).toFixed(0)}%</text>`;
+  }
+  [0, Math.floor(n / 3), Math.floor(2 * n / 3), n - 1].forEach(i => {
+    const anc = i === 0 ? 'start' : (i === n - 1 ? 'end' : 'middle');
+    if (nav[i]) g += `<text x="${X(i).toFixed(1)}" y="${H - 7}" fill="#8f9bad" font-size="11" text-anchor="${anc}">${escHtml(nav[i].date)}</text>`;
+  });
+  series.forEach(s => {
+    const pts = nav.map((x, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(val(x, s)).toFixed(1)}`).join('');
+    g += `<path d="${pts}L${X(n - 1).toFixed(1)},${H - p.b}L${p.l},${H - p.b}Z" fill="${s.c}" fill-opacity="0.10"/>`;
+    g += `<path d="${pts}" fill="none" stroke="${s.c}" stroke-width="1.5"/>`;
+  });
+  const stat = series.map(s => {
+    const vs = nav.map(x => val(x, s));
+    const mx = Math.max(...vs), av = vs.reduce((a, b) => a + b, 0) / n, hd = vs.filter(v => v > 0.001).length;
+    return `${s.n} 最大${(mx * 100).toFixed(0)}% 平均${(av * 100).toFixed(1)}% 持仓${hd}天`;
+  }).join(' · ');
+  box.innerHTML = `<div class="bt-legend">${series.map(s => `<span><i style="background:${s.c}"></i>${escHtml(s.n)}</span>`).join('')}</div><div style="font-size:11.5px;color:var(--muted);margin-bottom:5px">${escHtml(stat)}</div><svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto">${g}</svg>`;
+  btAttachHover(
+    box.querySelector('svg'), W, H, p.l, p.r, n,
+    nav.map(x => x.date),
+    series.map(s => ({ name: s.n, color: s.c, arr: nav.map(x => val(x, s)) })),
+    isExp ? (v => (v * 100).toFixed(1) + '%') : (v => (v * 100).toFixed(2) + '%'),
+  );
+}
+
+function drawBtEtfPos(nav) {
+  btPosChart('btPos1', nav, [{ k: '518880', n: '黄金ETF', c: '#cbb27a' }, { k: '513100', n: '纳指ETF', c: '#5a9fd4' }], 0.5, false);
+  btPosChart('btPos2', nav, [
+    { k: '510880', n: '红利ETF', c: '#62d6a5' },
+    { k: '510300', n: '沪深300ETF', c: '#7a8fa8' },
+    { k: '513500', n: '标普500ETF', c: '#e08a5a' },
+    { k: '513030', n: '德国30ETF', c: '#9b7fd4' },
+    { k: '159920', n: '恒生ETF', c: '#d47a9b' },
+  ], 0.2, false);
+  btPosChart('btPos3', nav, [{ k: '_exp', n: '总权益仓位', c: '#cbb27a' }], 1.0, true);
+}
+
+function btActLabel(act) {
+  if (act === 'BUY') return '买入';
+  if (act === 'ADD') return '加仓';
+  if (act === 'REDUCE') return '减仓';
+  return '卖出';
+}
+
+function initBtCalendar(d) {
+  btDateList = (d.nav || []).map(x => x.date);
+  window.btHoldByDate = {};
+  (d.daily_hold || []).forEach((h, i) => {
+    const dt = (d.nav[i] || {}).date;
+    if (dt) window.btHoldByDate[dt] = h;
+  });
+  window.btTradeByDate = {};
+  (d.trades || []).forEach(t => {
+    (window.btTradeByDate[t.date] = window.btTradeByDate[t.date] || []).push(t);
+  });
+  const ys = $('#btYearSel'), ms = $('#btMonthSel');
+  if (ys && !ys.options.length) {
+    const years = [...new Set(btDateList.map(x => x.slice(0, 4)))].sort();
+    ys.innerHTML = years.map(y => `<option value="${y}">${y}年</option>`).join('');
+    ms.innerHTML = Array.from({ length: 12 }, (_, i) => `<option value="${String(i + 1).padStart(2, '0')}">${i + 1}月</option>`).join('');
+  }
+  const pv = $('#btPrevDay'), nx = $('#btNextDay'), lt = $('#btLastTradeDay');
+  if (pv) pv.onclick = () => { if (btDateIdx > 0) showBtDay(btDateList[btDateIdx - 1]); };
+  if (nx) nx.onclick = () => { if (btDateIdx < btDateList.length - 1) showBtDay(btDateList[btDateIdx + 1]); };
+  if (lt) lt.onclick = () => { const t = (d.trades || []).slice(-1)[0]; if (t) showBtDay(t.date); };
+  const jump = () => {
+    const y = $('#btYearSel').value, m = $('#btMonthSel').value;
+    const target = y + '-' + m;
+    const cand = btDateList.filter(x => x.slice(0, 7) === target);
+    if (cand.length) showBtDay(cand[cand.length - 1]);
+    else alert(target + ' 无交易日');
+  };
+  if (ys) ys.onchange = jump;
+  if (ms) ms.onchange = jump;
+  const last = (d.trades || []).slice(-1)[0];
+  showBtDay(last ? last.date : (btDateList[btDateList.length - 1] || ''));
+}
+
+function showBtDay(date) {
+  if (!date || !btDateList.length) return;
+  btDateIdx = btDateList.indexOf(date);
+  if (btDateIdx < 0) {
+    const near = btDateList.filter(x => x <= date).pop();
+    btDateIdx = near ? btDateList.indexOf(near) : 0;
+    date = btDateList[btDateIdx];
+  }
+  $('#btDayLabel').textContent = `${date} · 第${btDateIdx + 1}/${btDateList.length}个交易日`;
+  const ys = $('#btYearSel'), ms = $('#btMonthSel');
+  if (ys) ys.value = date.slice(0, 4);
+  if (ms) ms.value = date.slice(5, 7);
+  const hold = (window.btHoldByDate || {})[date] || [];
+  const trs = (window.btTradeByDate || {})[date] || [];
+  const gross = hold.reduce((a, x) => a + x[2], 0);
+  const nm = c => (window.stockNames && window.stockNames[c]) || '';
+  let h = '<div class="bt-day-grid">';
+  h += `<div><div style="font-size:13px;color:var(--muted);margin-bottom:6px">当日持仓 ${hold.length} 只 · 总仓位 ${(gross * 100).toFixed(1)}%</div><div class="table-wrap" style="max-height:260px"><table class="bt-table"><thead><tr><th>代码</th><th>名称</th><th class="num">仓位</th></tr></thead><tbody>`;
+  h += hold.slice().sort((a, b) => b[2] - a[2]).map(x => `<tr data-bt-code="${escHtml(x[0])}" style="cursor:pointer"><td style="color:var(--gold);font-weight:600">${escHtml(x[0])}</td><td>${escHtml(nm(x[0]))}</td><td class="num">${(x[2] * 100).toFixed(2)}%</td></tr>`).join('') || '<tr><td colspan="3" style="color:var(--muted)">空仓</td></tr>';
+  h += '</tbody></table></div></div>';
+  h += `<div><div style="font-size:13px;color:var(--muted);margin-bottom:6px">当日交易 ${trs.length} 笔</div><div class="table-wrap" style="max-height:260px"><table class="bt-table"><thead><tr><th>代码 / 名称</th><th>动作</th><th>原因</th><th class="num">价格</th><th class="num">仓位</th></tr></thead><tbody>`;
+  h += trs.map(t => `<tr data-bt-code="${escHtml(t.code)}" style="cursor:pointer"><td style="color:var(--gold);font-weight:600">${escHtml(t.code)} <span style="color:var(--muted);font-size:11px;font-weight:400">${escHtml(nm(t.code))}</span></td><td style="color:${t.act === 'BUY' || t.act === 'ADD' ? '#ff7c82' : '#62d6a5'}">${btActLabel(t.act)}</td><td class="why">${escHtml(t.why || '')}</td><td class="num">${Number(t.px).toFixed(2)}</td><td class="num">${(t.w * 100).toFixed(0)}%</td></tr>`).join('') || '<tr><td colspan="5" style="color:var(--muted)">无交易</td></tr>';
+  h += '</tbody></table></div></div></div>';
+  $('#btDayBody').innerHTML = h;
+}
+
+function renderBtTrades(tr) {
+  const box = $('#btTradesWrap');
+  if (!box) return;
+  if (!tr.length) { box.innerHTML = ''; return; }
+  const stocks = (window.btCache && btCache.traded_codes) || [];
+  const nm = c => (window.stockNames && window.stockNames[c]) || '';
+  box.innerHTML = `<h3 style="margin:0 0 10px;font-size:14px">交易记录（共 ${tr.length} 笔 / ${stocks.length} 只标的）<span style="color:var(--muted);font-size:12px;font-weight:400"> · 点任意行看 K 线买卖点与仓位变化</span></h3>
+    <div style="margin-bottom:10px"><input id="btSearch" class="search" placeholder="输入股票代码或名称筛选，如 600519 / 黄金" style="min-width:260px"></div>
+    <div class="table-wrap" style="max-height:460px"><table class="bt-table"><thead><tr><th>日期</th><th>代码 / 名称</th><th>动作</th><th>原因</th><th class="num">价格</th><th class="num">仓位</th></tr></thead><tbody id="btTbody"></tbody></table></div>`;
+  const draw = f => {
+    const q = f.toLowerCase();
+    const list = tr.filter(t => !q || String(t.code).toLowerCase().includes(q) || nm(t.code).toLowerCase().includes(q)).slice(-150).reverse();
+    $('#btTbody').innerHTML = list.map(t => `<tr data-bt-code="${escHtml(t.code)}" style="cursor:pointer"><td>${escHtml(t.date)}</td><td style="color:var(--gold);font-weight:600">${escHtml(t.code)} <span style="color:var(--muted);font-size:11.5px;font-weight:400">${escHtml(nm(t.code))}</span></td><td style="color:${t.act === 'BUY' || t.act === 'ADD' ? '#ff7c82' : '#62d6a5'}">${btActLabel(t.act)}</td><td class="why">${escHtml(t.why || '')}</td><td class="num">${Number(t.px).toFixed(2)}</td><td class="num">${(t.w * 100).toFixed(0)}%</td></tr>`).join('')
+      || '<tr><td colspan="6" style="color:var(--muted)">无匹配记录</td></tr>';
+  };
+  draw('');
+  const inp = $('#btSearch');
+  if (inp) inp.oninput = () => draw(inp.value.trim());
+  const btSheetEl = $('#btSheet');
+  if (btSheetEl && !btSheetEl.dataset.btClickBound) {
+    btSheetEl.dataset.btClickBound = '1';
+    btSheetEl.addEventListener('click', e => {
+      const row = e.target.closest?.('tr[data-bt-code]');
+      if (row) showBtStock(row.getAttribute('data-bt-code'));
+    });
+  }
+}
+
+async function showBtStock(code) {
+  window.currentBtCode = code;
+  try {
+    const raw = await fetch(`backtest_data/bt_stock_bars/${encodeURIComponent(code)}.json?v=` + Date.now()).then(r => {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    });
+    if (!raw || !raw.length) { alert(code + ' 无K线数据'); return; }
+    const bars = raw.map(r => [r[0], r[1], r[2], r[3], r[4], r[5] || 0]);
+    window.btMarks = ((window.btCache && window.btCache.by_stock) || {})[code] || [];
+    const nm = (window.stockNames && window.stockNames[code]) || code;
+    current = { code, name: nm, category: '回测个股', bars, source: 'bt' };
+    chartMode = 'D';
+    document.querySelectorAll('[data-chart-mode]').forEach(x => x.classList.toggle('active', x.dataset.chartMode === 'D'));
+    resetView();
+    showSheet('chartSheet', 'btSheet');
+    renderChart(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  } catch (e) {
+    alert(code + ' K线加载失败：' + e.message);
+  }
+}
+
+function drawBtPosCurve(bars, v) {
+  const box = $('#btPosCurveBox');
+  if (!box) return;
+  if (!current || current.source !== 'bt' || !window.btMarks?.length) {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    return;
+  }
+  box.classList.remove('hidden');
+  const byDate = {};
+  window.btMarks.forEach(t => { (byDate[t.date] = byDate[t.date] || []).push(t); });
+  let pz = 0;
+  const ps = [];
+  const all = allBars();
+  for (let i = 0; i < all.length; i++) {
+    (byDate[all[i][0]] || []).forEach(t => {
+      if (t.act === 'BUY') pz = t.w;
+      else if (t.act === 'ADD') pz += t.w;
+      else if (t.act === 'REDUCE') pz *= (1 - t.w);
+      else pz = 0;
+    });
+    ps.push(pz);
+  }
+  const vb = ps.slice(v.start, v.start + bars.length);
+  if (!vb.length) { box.innerHTML = ''; return; }
+  const W = 1200, H = 120, p2 = { l: 55, r: 86, t: 16, b: 20 }, n2 = bars.length;
+  let maxP = 0.05;
+  vb.forEach(x => { if (x > maxP) maxP = x; });
+  maxP = Math.min(0.6, Math.ceil(maxP * 20) / 20);
+  const step2 = (W - p2.l - p2.r) / Math.max(1, n2);
+  const X = i => p2.l + (i + 0.5) * step2;
+  const Y = n => p2.t + (1 - n / maxP) * (H - p2.t - p2.b);
+  let g = `<rect x="${p2.l}" y="${p2.t}" width="${W - p2.l - p2.r}" height="${H - p2.t - p2.b}" fill="rgba(255,255,255,0.02)"/>`;
+  let path = '';
+  vb.forEach((v2, i) => { path += (i ? 'L' : 'M') + X(i).toFixed(1) + ',' + Y(v2).toFixed(1); });
+  g += `<path d="${path}L${X(n2 - 1).toFixed(1)},${H - p2.b}L${X(0).toFixed(1)},${H - p2.b}Z" fill="#cbb27a" fill-opacity="0.16"/>`;
+  g += `<path d="${path}" fill="none" stroke="#cbb27a" stroke-width="1.8"/>`;
+  g += `<text x="${p2.l - 6}" y="${p2.t + 10}" fill="#8f9bad" font-size="10" text-anchor="end">持仓</text>`;
+  g += `<text x="${W - p2.r + 7}" y="${(Y(maxP) + 4).toFixed(1)}" fill="#cbb27a" font-size="11">${(maxP * 100).toFixed(0)}%</text>`;
+  g += `<text x="${W - p2.r + 7}" y="${H - p2.b}" fill="#8f9bad" font-size="11">0%</text>`;
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="display:block;width:100%;height:auto">${g}</svg>`;
 }
 
 // =========================================================================
@@ -1639,6 +2008,13 @@ function renderAssetHistoryCard() {
 function loadAndRenderAssetHistory(item) {
   const el = $('#chartHistScore');
   if (!el || !item) return;
+  if (item.source === 'bt') {
+    chartHistData = null;
+    el.classList.add('hidden');
+    el.innerHTML = '';
+    return;
+  }
+  el.classList.remove('hidden');
   const key = `asset|${item.code}`;
   const cached = histScoreCache.get(key);
   if (cached?.ok) {
@@ -1740,7 +2116,7 @@ function loadAndRenderStockHistory(item) {
 // Shared K-line SVG Builder (Price + MA5/10/20/60 + Levels + VOL + MACD + Score)
 // =========================================================================
 
-function buildKlineSvg({ label, all, bars, start, ind, lines, levels = [], clipId, scoreTrack = null }) {
+function buildKlineSvg({ label, all, bars, start, ind, lines, levels = [], clipId, scoreTrack = null, btMarks = null }) {
   const W = 1200;
   const hasScorePanel = !!(showHistScore && scoreTrack && scoreTrack.points?.some(x => x != null));
   const p = { l: 55, r: 86, t: 22 };
@@ -1943,12 +2319,29 @@ function buildKlineSvg({ label, all, bars, start, ind, lines, levels = [], clipI
     }
   }
 
-  // Drawn Trendlines
+  // Drawn Trendlines & Backtest Buy/Sell Markers
   svg += `<g clip-path="url(#${clipId})">`;
   for (const l of lines) {
     const x1 = p.l + (l.i1 - start + 0.5) * step;
     const x2 = p.l + (l.i2 - start + 0.5) * step;
     svg += `<line class="drawn-line" x1="${x1.toFixed(1)}" y1="${y(l.v1).toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y(l.v2).toFixed(1)}"/><circle class="drawn-handle" cx="${x1.toFixed(1)}" cy="${y(l.v1).toFixed(1)}" r="4"/><circle class="drawn-handle" cx="${x2.toFixed(1)}" cy="${y(l.v2).toFixed(1)}" r="4"/>`;
+  }
+  if (btMarks && btMarks.length) {
+    const dm = {};
+    bars.forEach((bb, ii) => { dm[bb[0]] = ii; });
+    for (const t of btMarks) {
+      const bi = dm[t.date];
+      if (bi == null) continue;
+      const xx = x(bi);
+      const tip = `${t.date} ${btActLabel(t.act)} @${Number(t.px).toFixed(2)} (${(t.w * 100).toFixed(0)}%) ${t.why || ''}`;
+      if (t.act === 'BUY' || t.act === 'ADD') {
+        const yy = Math.min(priceBottom - 36, y(bars[bi][3]));
+        svg += `<g><title>${escHtml(tip)}</title><polygon points="${(xx - 7).toFixed(1)},${(yy + 24).toFixed(1)} ${(xx + 7).toFixed(1)},${(yy + 24).toFixed(1)} ${xx.toFixed(1)},${(yy + 10).toFixed(1)}" fill="#ff3b46" stroke="#fff" stroke-width="1"/><text x="${xx.toFixed(1)}" y="${(yy + 36).toFixed(1)}" fill="#ff3b46" font-size="10" font-weight="700" text-anchor="middle">B</text></g>`;
+      } else {
+        const yy = Math.max(p.t + 38, y(bars[bi][2]));
+        svg += `<g><title>${escHtml(tip)}</title><polygon points="${(xx - 7).toFixed(1)},${(yy - 24).toFixed(1)} ${(xx + 7).toFixed(1)},${(yy - 24).toFixed(1)} ${xx.toFixed(1)},${(yy - 10).toFixed(1)}" fill="#00c87a" stroke="#fff" stroke-width="1"/><text x="${xx.toFixed(1)}" y="${(yy - 28).toFixed(1)}" fill="#00c87a" font-size="10" font-weight="700" text-anchor="middle">S</text></g>`;
+      }
+    }
   }
   svg += '</g><g class="crosshair-layer" pointer-events="none"></g></svg>';
 
@@ -2231,7 +2624,18 @@ function ensureBars30(item) {
     const s = document.createElement('script');
     s.src = f + '?v=' + Date.now();
     s.onload = () => { item.bars30 = (window.HT_BARS_30M || {})[item.code] || []; item.bars30.length ? res(true) : rej(new Error('无30分钟数据')); };
-    s.onerror = () => rej(new Error('无30分钟数据'));
+    s.onerror = () => {
+      if (/^\d{6}$/.test(String(item.code || ''))) {
+        fetch('/api/stock/bars30?code=' + encodeURIComponent(item.code))
+          .then(r => r.json())
+          .then(d => {
+            if (d.ok && d.bars30?.length) { item.bars30 = d.bars30; res(true); }
+            else rej(new Error('无30分钟数据'));
+          }).catch(() => rej(new Error('无30分钟数据')));
+      } else {
+        rej(new Error('无30分钟数据'));
+      }
+    };
     document.head.appendChild(s);
   });
 }
@@ -2255,6 +2659,7 @@ function renderAssetList() {
   $('#assetList').innerHTML = ordered.map(x => `<button class="asset-btn ${current && x.code === current.code ? 'active' : ''}" data-code="${x.code}">${x.name}<small>${signed(pscore(x))}</small></button>`).join('');
   $('#assetList').querySelectorAll('.asset-btn').forEach(b => {
     b.onclick = async () => {
+      window.btMarks = null;
       current = valid.find(x => x.code === b.dataset.code);
       resetView();
       $('#chartStage').textContent = '正在读取 ' + current.name + ' K线…';
@@ -2264,6 +2669,8 @@ function renderAssetList() {
 }
 
 function renderAnalysis() {
+  const wrap = $('#analysisPeriodWrap');
+  if (wrap) wrap.classList.toggle('hidden', current?.source === 'bt');
   const p = current?.periods?.[analysisPeriod];
   if (!p) { $('#analysis').innerHTML = ''; return; }
   $('#analysis').innerHTML = `<article class="card"><h4>缠论结构 · ${analysisPeriod}</h4><p>${signed(p.chan_score)}｜${escHtml(p.chan_text)}<br>综合信号：${p.direction} ${signed(p.composite_score)}</p></article>
@@ -2274,7 +2681,7 @@ function renderAnalysis() {
 function syncM30Btn() {
   const b = document.querySelector('[data-chart-mode="M30"]');
   if (!b || !current) return;
-  const ok = current.category === '海外指数' ? false : (!current.category ? false : (current.category === 'A股行业指数' ? current.source === 'promax:sw_daily' : true));
+  const ok = (current.category === '海外指数' || current.source === 'bt') ? false : (!current.category ? false : (current.category === 'A股行业指数' ? current.source === 'promax:sw_daily' : true));
   b.disabled = !ok;
   b.classList.toggle('disabled', !ok);
   b.title = !ok ? '该品种无30分钟数据源' : '';
@@ -2292,7 +2699,7 @@ function drawChart() {
   syncM30Btn();
   syncIndicatorButtons();
   syncWatchlistUI();
-  if (!current.category || (current.category === 'A股行业指数' && current.source !== 'promax:sw_daily') || current.category === '海外指数') {
+  if (!current.category || current.source === 'bt' || (current.category === 'A股行业指数' && current.source !== 'promax:sw_daily') || current.category === '海外指数') {
     if (chartMode === 'M30') chartMode = 'D';
   }
   if (chartMode === 'M30' && (!current.bars30 || !current.bars30.length)) {
@@ -2332,23 +2739,34 @@ function drawChart() {
 
   const lines = [...(drawings[drawingKey()] || []), ...(draftLine ? [draftLine] : [])];
   const label = chartMode === 'D' ? '日K' : chartMode === 'W' ? '周K' : chartMode === 'M30' ? '30分钟K' : '月K';
+  const btMarks = (current.source === 'bt' && window.btMarks?.length) ? window.btMarks : null;
   const built = buildKlineSvg({
     label: `${current.name}${label}`,
-    all, bars, start: v.start, ind: chartIndicators, lines, levels, clipId: 'priceClip', scoreTrack: aScoreTrack,
+    all, bars, start: v.start, ind: chartIndicators, lines, levels, clipId: 'priceClip', scoreTrack: aScoreTrack, btMarks,
   });
   chartGeom = built.geom;
   $('#chartStage').innerHTML = built.svg;
   updateKlineHud($('#chartHud'), all, chartIndicators, v.start + bars.length - 1);
+  try { drawBtPosCurve(bars, v); } catch (_) {}
 
   if (chartScrollLatest) {
     scrollStageRight($('#chartStage'));
     chartScrollLatest = false;
   }
 
-  $('#chartHead').innerHTML = `<div class="chart-title"><h2>${escHtml(current.name)} · ${label}</h2><p>${escHtml(current.code)}｜当前显示 ${bars.length} 根｜${bars[0][0]} 至 ${bars.at(-1)[0]}｜全量 ${all[0][0]} 至 ${all.at(-1)[0]}｜${current.volumeCoverage >= 90 ? '成交量完整' : current.volumeCoverage > 0 ? `成交量覆盖 ${current.volumeCoverage}%` : '数据源未提供成交量'}</p></div>
+  let btTipBanner = '';
+  if (current.source === 'bt' && window.btMarks) {
+    const buys = window.btMarks.filter(t => t.act === 'BUY' || t.act === 'ADD').length;
+    const sells = window.btMarks.length - buys;
+    btTipBanner = `<div class="bt-mark-tip" id="btMarkTip"><span>回测买卖点：<b style="color:#ff3b46">B 买入/加仓 ${buys}</b> · <b style="color:#00c87a">S 卖出/减仓 ${sells}</b>｜下方为单标的持仓比例曲线｜支持十字光标、MA60、MACD、滚轮缩放与画线</span><button class="btn active" id="btBackBtn" type="button">返回策略回测</button></div>`;
+  }
+
+  $('#chartHead').innerHTML = `<div class="chart-title"><h2>${escHtml(current.name)} · ${label}</h2><p>${escHtml(current.code)}｜当前显示 ${bars.length} 根｜${bars[0][0]} 至 ${bars.at(-1)[0]}｜全量 ${all[0][0]} 至 ${all.at(-1)[0]}｜${current.source === 'bt' ? '策略回测标的' : (current.volumeCoverage >= 90 ? '成交量完整' : current.volumeCoverage > 0 ? `成交量覆盖 ${current.volumeCoverage}%` : '数据源未提供成交量')}</p></div>
     <div class="level-box"><span>窗口末收盘</span><b>${fmt(bars.at(-1)[4])}</b></div>
     <div class="level-box"><span>可视支撑</span><b class="pos">${fmt(built.support)}</b></div>
-    <div class="level-box"><span>可视压力</span><b class="neg">${fmt(built.resistance)}</b></div>`;
+    <div class="level-box"><span>可视压力</span><b class="neg">${fmt(built.resistance)}</b></div>${btTipBanner}`;
+  const btBack = $('#btBackBtn');
+  if (btBack) btBack.onclick = () => openSheet('btSheet');
 
   const slider = $('#rangeSlider');
   slider.max = Math.max(0, all.length - v.count);
@@ -2422,7 +2840,7 @@ $('#watchlistTable').onclick = async e => {
       await ensureExternal().catch(() => {});
       found = (window.HT_EXTERNAL_DATA?.items || []).find(x => x.code === code);
     }
-    if (found) { current = found; chartMode = 'D'; resetView(); openSheet('chartSheet'); }
+    if (found) { window.btMarks = null; current = found; chartMode = 'D'; resetView(); openSheet('chartSheet'); }
     return;
   }
   const openS = e.target.closest('[data-wl-open-stock]');

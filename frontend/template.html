@@ -39,6 +39,7 @@
     <button class="tab" data-sheet="stockSheet">申万有色选股</button>
     <button class="tab" data-sheet="allStockSheet">全行业选股</button>
     <button class="tab" data-sheet="macroSheet">宏观分析</button>
+    <button class="tab" data-sheet="btSheet">策略回测</button>
     <button class="tab" data-sheet="watchlistSheet" id="watchlistTabBtn">★ 我的自选</button>
   </nav>
 
@@ -79,7 +80,8 @@
           <div class="chart-head" id="chartHead"></div>
           <div class="kline-hud" id="chartHud"></div>
           <div class="chart-stage" id="chartStage"></div>
-          <div class="card analysis-period">
+          <div id="btPosCurveBox" class="bt-pos-curve hidden"></div>
+          <div class="card analysis-period" id="analysisPeriodWrap">
             <div class="period-picker" id="analysisPeriods"></div>
           </div>
           <div class="analysis" id="analysis"></div>
@@ -94,6 +96,46 @@
       <div id="macroLoading" class="macro-note">点击后加载原宏观分析数据…</div>
       <div id="macroPage"></div>
     </div>
+  </section>
+
+  <section id="btSheet" class="sheet hidden">
+    <div class="card bt-box" id="btHead">
+      <h3 style="margin:0 0 6px;font-size:17px">周K突破 + 日K趋势 + 放量 · Long Only 回测</h3>
+      <p id="btHeadDesc" style="color:var(--muted);margin:0;font-size:12.5px">全A股（申万31行业）＋ 核心ETF｜周度选股、每日管仓、T+1开盘成交｜单股上限15%、初始5%、最多30只</p>
+    </div>
+    <div id="btStats" style="margin:14px 0"></div>
+    <div class="card chart-shell">
+      <div class="chart-stage" id="btChart" style="min-height:380px"></div>
+    </div>
+    <div class="card chart-shell" style="margin-top:14px">
+      <h3 style="margin:0 0 8px;font-size:14px">长牛资产仓位（黄金 / 纳指）</h3>
+      <div class="chart-stage" id="btPos1" style="min-height:230px"></div>
+    </div>
+    <div class="card chart-shell" style="margin-top:14px">
+      <h3 style="margin:0 0 8px;font-size:14px">其他 ETF 仓位（红利 / 沪深300 / 标普500 / 德国30 / 恒生）</h3>
+      <div class="chart-stage" id="btPos2" style="min-height:230px"></div>
+    </div>
+    <div class="card chart-shell" style="margin-top:14px">
+      <h3 style="margin:0 0 8px;font-size:14px">总仓位历史（权益占比）</h3>
+      <div class="chart-stage" id="btPos3" style="min-height:230px"></div>
+    </div>
+    <div class="card chart-shell" id="btKlineWrap" style="margin-top:14px;display:none">
+      <div id="btKlineHead" style="margin-bottom:10px;font-size:13px"></div>
+      <div class="chart-stage" id="btKline" style="min-height:380px"></div>
+    </div>
+    <div class="card bt-box" id="btDayWrap" style="margin-top:14px">
+      <h3 style="margin:0 0 10px;font-size:14px">按日期查看持仓与交易</h3>
+      <div class="bt-day-bar">
+        <button id="btPrevDay" class="btn" type="button">◀ 上一天</button>
+        <select id="btYearSel" class="input"></select>
+        <select id="btMonthSel" class="input"></select>
+        <button id="btNextDay" class="btn" type="button">下一天 ▶</button>
+        <button id="btLastTradeDay" class="btn" type="button">最近有交易的一天</button>
+        <span id="btDayLabel" style="margin-left:8px;color:var(--gold);font-weight:600;font-size:13px"></span>
+      </div>
+      <div id="btDayBody"></div>
+    </div>
+    <div class="card bt-box" id="btTradesWrap" style="margin-top:14px"></div>
   </section>
 
   <section id="externalSheet" class="sheet hidden">
