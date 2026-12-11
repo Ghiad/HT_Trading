@@ -27,10 +27,11 @@ INDEX_PATH = os.path.join(ROOT, "index.html")
 
 def asset_version():
     h = hashlib.sha1()
-    for fn in ("style.css", "app.js", "template.html"):
+    for fn in ("style.css", "app.js", "paper.js", "template.html"):
         p = os.path.join(SRC_DIR, fn)
-        with open(p, "rb") as f:
-            h.update(f.read())
+        if os.path.exists(p):
+            with open(p, "rb") as f:
+                h.update(f.read())
     return h.hexdigest()[:8]
 
 
@@ -47,8 +48,10 @@ def main():
 
     ver = asset_version()
     os.makedirs(DST_DIR, exist_ok=True)
-    for fn in ("style.css", "app.js"):
+    for fn in ("style.css", "app.js", "paper.js"):
         src = os.path.join(SRC_DIR, fn)
+        if not os.path.exists(src):
+            continue
         dst = os.path.join(DST_DIR, fn)
         tmp = dst + ".tmp"
         shutil.copyfile(src, tmp)

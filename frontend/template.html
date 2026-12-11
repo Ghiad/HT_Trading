@@ -40,6 +40,7 @@
     <button class="tab" data-sheet="allStockSheet">全行业选股</button>
     <button class="tab" data-sheet="macroSheet">宏观分析</button>
     <button class="tab" data-sheet="btSheet">策略回测</button>
+    <button class="tab" data-sheet="paperSheet">模拟盘</button>
     <button class="tab" data-sheet="watchlistSheet" id="watchlistTabBtn">★ 我的自选</button>
   </nav>
 
@@ -136,6 +137,77 @@
       <div id="btDayBody"></div>
     </div>
     <div class="card bt-box" id="btTradesWrap" style="margin-top:14px"></div>
+  </section>
+
+  <section id="paperSheet" class="sheet hidden">
+    <div class="card bt-box" id="ppHead">
+      <div class="pp-head-top">
+        <div>
+          <h3 style="margin:0 0 6px;font-size:17px">v47 策略实盘模拟盘 · 前瞻验证</h3>
+          <p style="color:var(--muted);margin:0;font-size:12.5px">全自动按 v47 无未来函数规则运行｜T日收盘算信号、T+1开盘真实价撮合｜100股整手 · 佣金万3/印花税千1 · 停牌顺延/一字涨停拦单</p>
+        </div>
+        <div class="pp-actions">
+          <button class="btn" id="ppSyncBtn" type="button">同步最新行情</button>
+          <button class="btn" id="ppResetToggleBtn" type="button">重置模拟盘</button>
+        </div>
+      </div>
+      <div class="pp-acc-bar">
+        <button class="btn active" data-pp-acc="v47_ndx" type="button">v47 含纳指 (25%)</button>
+        <button class="btn" data-pp-acc="v47_nondx" type="button">v47 纯A股/ETF (无纳指)</button>
+        <button class="btn" data-pp-acc="compare" type="button">双账户对比</button>
+      </div>
+      <div id="ppStatusBar" class="pp-status-bar">正在获取最新状态…</div>
+
+      <div id="ppResetPanel" class="pp-reset-panel hidden">
+        <div class="pp-reset-grid">
+          <label>
+            <span>目标账户</span>
+            <select id="ppResetAcc" class="input">
+              <option value="all">全部两个账户（含纳指 + 纯A股）</option>
+              <option value="v47_ndx">仅重置「v47 含纳指 (25%)」</option>
+              <option value="v47_nondx">仅重置「v47 纯A股/ETF (无纳指)」</option>
+            </select>
+          </label>
+          <label>
+            <span>初始资金（人民币元）</span>
+            <input id="ppResetCap" class="input" type="number" min="50000" step="50000" value="1000000">
+            <div class="pp-presets">
+              <button class="btn" type="button" data-pp-cap="100000">10万</button>
+              <button class="btn" type="button" data-pp-cap="500000">50万</button>
+              <button class="btn" type="button" data-pp-cap="1000000">100万</button>
+              <button class="btn" type="button" data-pp-cap="5000000">500万</button>
+            </div>
+          </label>
+          <label>
+            <span>起始日期（latest = 最新交易日全新起步）</span>
+            <input id="ppResetDate" class="input" type="text" value="latest" placeholder="latest 或 YYYY-MM-DD">
+            <div class="pp-presets">
+              <button class="btn" type="button" data-pp-date="latest">今日全新起步</button>
+              <button class="btn" type="button" data-pp-date="2026-11-02">近1月回放</button>
+              <button class="btn" type="button" data-pp-date="2026-01-05">今年初起</button>
+            </div>
+          </label>
+        </div>
+        <div class="pp-reset-foot">
+          <span id="ppResetMsg" style="font-size:12px;color:var(--gold)"></span>
+          <div style="display:flex;gap:8px">
+            <button class="btn" id="ppResetCancelBtn" type="button">取消</button>
+            <button class="btn active" id="ppResetSubmitBtn" type="button">确认重置</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="pp-regime-strip" id="ppRegime"></div>
+    <div id="ppKpi" style="margin:14px 0"></div>
+    <div class="card bt-box" id="ppPendingWrap" style="margin-top:14px"></div>
+    <div class="card chart-shell" style="margin-top:14px">
+      <h3 style="margin:0 0 8px;font-size:14px">模拟盘净值走势对比（含纳指 vs 纯A股 vs 沪深300）</h3>
+      <div class="chart-stage" id="ppChart" style="min-height:220px"></div>
+    </div>
+    <div class="card bt-box" id="ppHoldWrap" style="margin-top:14px"></div>
+    <div class="card bt-box" id="ppCandsWrap" style="margin-top:14px"></div>
+    <div class="card bt-box" id="ppTradesWrap" style="margin-top:14px"></div>
   </section>
 
   <section id="externalSheet" class="sheet hidden">
@@ -249,5 +321,6 @@
 </main>
 <script>const DB=__DB_JSON__;window.HT_DB=DB;</script>
 <script type="module" src="frontend/app.js?v=__ASSET_VER__"></script>
+<script type="module" src="frontend/paper.js?v=__ASSET_VER__"></script>
 </body>
 </html>

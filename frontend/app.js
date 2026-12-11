@@ -549,6 +549,8 @@ async function openSheet(sheetId) {
     }
   } else if (sheetId === 'btSheet') {
     renderBacktest();
+  } else if (sheetId === 'paperSheet') {
+    if (typeof window.renderPaper === 'function') window.renderPaper();
   } else if (sheetId === 'watchlistSheet') {
     renderWatchlistPage();
   }
@@ -744,7 +746,7 @@ function renderBacktest() {
       ['日胜率', P(s.win_days), 'var(--text)'],
       ['交易次数', s.trades, 'var(--text)'],
     ].map(x => `<div class="cell"><span>${x[0]}</span><b style="color:${x[2]}">${x[1]}</b></div>`).join('') + '</div>';
-    drawBtChart(d.nav || [], d.bench || []);
+    drawBtChart(d.nav || [], d.bench || [], d.bench_multi || [], d.nav_variants || []);
     drawBtEtfPos(d.nav || []);
     renderBtTrades(d.trades || []);
     initBtCalendar(d);
@@ -753,13 +755,20 @@ function renderBacktest() {
   });
 }
 
-function drawBtChart(nav, bench) {
+function drawBtChart(nav, bench, benchMulti, navVariants) {
   const box = $('#btChart');
   if (!box) return;
   if (!nav || nav.length < 2) { box.textContent = '暂无回测数据'; return; }
   const W = 1200, H = 380, p = { l: 62, r: 22, t: 18, b: 34 }, n = nav.length;
-  const all = nav.map(x => x.nav).concat((bench || []).map(x => x.nav));
-  const mn = Math.min(...all), mx = Math.max(...all);
+  const BC = { '沪深300': '#5a6b80', '创业板指': '#c77dff' };
+  const BORDER = ['沪深300', '创业板指'];
+  const multi = (benchMulti && benchMulti.length) ? benchMulti : (bench && bench.length ? [{ name: '沪深300', rows: bench }] : []);
+  const VC = { '策略(无纳指)': '#ff9f43', '全仓纳指': '#4a9eff' };
+  const vars = (navVariants || []).filter(v => v.name !== '策略(含纳指)');
+  const allv = nav.map(x => x.nav);
+  multi.forEach(bm => (bm.rows || []).forEach(r => allv.push(r.nav)));
+  vars.forEach(v => (v.rows || []).forEach(r => allv.push(r.nav)));
+  const mn = Math.min(...allv), mx = Math.max(...allv);
   const lo = mn - (mx - mn) * 0.06, hi = mx + (mx - mn) * 0.06;
   const X = i => p.l + (i / (n - 1)) * (W - p.l - p.r);
   const Y = v => p.t + (1 - (v - lo) / (hi - lo || 1)) * (H - p.t - p.b);
@@ -772,22 +781,43 @@ function drawBtChart(nav, bench) {
     const anc = i === 0 ? 'start' : (i === n - 1 ? 'end' : 'middle');
     if (nav[i]) g += `<text x="${X(i).toFixed(1)}" y="${H - 9}" fill="#8f9bad" font-size="11" text-anchor="${anc}">${escHtml(nav[i].date)}</text>`;
   });
+  const dmap = {};
+  nav.forEach((x, i) => { dmap[x.date] = i; });
+  multi.forEach(bm => {
+    const color = BC[bm.name] || '#7a8a9a';
+    const pts = [];
+    (bm.rows || []).forEach(r => { const i = dmap[r.date]; if (i != null) pts.push([i, r.nav]); });
+    if (pts.length < 2) return;
+    const path = pts.map(([i, v], k) => `${k ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join('');
+    g += `<path d="${path}" fill="none" stroke="${color}" stroke-width="1.3" stroke-dasharray="5 3" opacity="0.85"/>`;
+  });
+  vars.forEach(v => {
+    const color = VC[v.name] || '#8b95a5';
+    const pts = [];
+    (v.rows || []).forEach(r => { const i = dmap[r.date]; if (i != null) pts.push([i, r.nav]); });
+    if (pts.length < 2) return;
+    const path = pts.map(([i, vv], k) => `${k ? 'L' : 'M'}${X(i).toFixed(1)},${Y(vv).toFixed(1)}`).join('');
+    g += `<path d="${path}" fill="none" stroke="${color}" stroke-width="1.7"/>`;
+  });
   const dline = nav.map((x, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(x.nav).toFixed(1)}`).join('');
-  g += `<path d="${dline}L${X(n - 1).toFixed(1)},${H - p.b}L${p.l},${H - p.b}Z" fill="rgba(203,178,122,.075)"/><path d="${dline}" fill="none" stroke="#cbb27a" stroke-width="2"/>`;
-  if (bench && bench.length > 1) {
-    const bl = bench.map((x, i) => `${i ? 'L' : 'M'}${(p.l + (i / (bench.length - 1)) * (W - p.l - p.r)).toFixed(1)},${Y(x.nav).toFixed(1)}`).join('');
-    g += `<path d="${bl}" fill="none" stroke="#5a6b80" stroke-width="1.4" stroke-dasharray="4 3"/>`;
-  }
-  box.innerHTML = `<div class="bt-legend"><span><i style="background:#cbb27a"></i>策略净值</span><span><i style="background:#5a6b80"></i>沪深300</span></div><svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto">${g}</svg>`;
+  g += `<path d="${dline}L${X(n - 1).toFixed(1)},${H - p.b}L${p.l},${H - p.b}Z" fill="rgba(203,178,122,.075)"/><path d="${dline}" fill="none" stroke="#cbb27a" stroke-width="2.2"/>`;
+  const names = BORDER.filter(nm => multi.some(b => b.name === nm));
+  const legend = ['<span><i style="background:#cbb27a"></i>策略(含纳指)</span>']
+    .concat(vars.map(v => `<span><i style="background:${VC[v.name] || '#8b95a5'}"></i>${v.name}</span>`))
+    .concat(names.map(nm => `<span><i style="background:${BC[nm]}"></i>${nm}</span>`)).join('');
+  box.innerHTML = `<div class="bt-legend">${legend}</div><svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto">${g}</svg>`;
   try {
-    const bm = {};
-    (bench || []).forEach(x => { bm[x.date] = x.nav; });
-    btAttachHover(
-      box.querySelector('svg'), W, H, p.l, p.r, n,
-      nav.map(x => x.date),
-      [{ name: '策略净值', color: '#cbb27a', arr: nav.map(x => x.nav) }, { name: '沪深300', color: '#5a6b80', arr: nav.map(x => bm[x.date]) }],
-      v => Number(v).toFixed(3),
-    );
+    const series = [{ name: '策略(含纳指)', color: '#cbb27a', arr: nav.map(x => x.nav) }];
+    vars.forEach(v => {
+      const m = {}; (v.rows || []).forEach(r => { m[r.date] = r.nav; });
+      series.push({ name: v.name, color: VC[v.name] || '#8b95a5', arr: nav.map(x => m[x.date]) });
+    });
+    names.forEach(nm => {
+      const b = multi.find(x => x.name === nm); const m = {};
+      (b.rows || []).forEach(r => { m[r.date] = r.nav; });
+      series.push({ name: nm, color: BC[nm], arr: nav.map(x => m[x.date]) });
+    });
+    btAttachHover(box.querySelector('svg'), W, H, p.l, p.r, n, nav.map(x => x.date), series, v => Number(v).toFixed(3));
   } catch (_) {}
 }
 
@@ -2330,7 +2360,11 @@ function buildKlineSvg({ label, all, bars, start, ind, lines, levels = [], clipI
     const dm = {};
     bars.forEach((bb, ii) => { dm[bb[0]] = ii; });
     for (const t of btMarks) {
-      const bi = dm[t.date];
+      let bi = dm[t.date];
+      if (bi == null) {
+        // 周K/月K：柱子日期是周末/月末，交易发生在周中 → 映射到其后第一根柱子
+        for (let k = 0; k < bars.length; k++) { if (bars[k][0] >= t.date) { bi = k; break; } }
+      }
       if (bi == null) continue;
       const xx = x(bi);
       const tip = `${t.date} ${btActLabel(t.act)} @${Number(t.px).toFixed(2)} (${(t.w * 100).toFixed(0)}%) ${t.why || ''}`;

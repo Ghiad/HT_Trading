@@ -7,6 +7,10 @@
   - GET /api/stock/analyze?code=<6位代码>[&name=<简称>][&refresh=1]
   - GET /api/stock/bars30?code=<6位代码>
   - GET /api/history/score?type=<asset|stock>&code=<代码>[&days=500][&refresh=1]
+  - GET /api/paper/status
+  - GET /api/paper/sync_status
+  - POST /api/paper/reset
+  - POST /api/paper/sync
 
 完全复用现有评分口径（stock_algo.py）与基本面抓取（build_fundamentals.py），
 零额外 Web 框架依赖，带内存 + 磁盘短时缓存，不影响现有静态站与定时任务。
@@ -561,6 +565,43 @@ def get_score_history(kind, code, days=500, force_refresh=False):
         return payload
 
 
+_paper_op_lock = threading.Lock()
+_paper_sync_state = {
+    "running": False,
+    "started_at": None,
+    "finished_at": None,
+    "last_result": None,
+    "error": None,
+}
+
+
+def _run_paper_sync_bg():
+    global _paper_sync_state
+    try:
+        import sync_backtest_data as sbd
+        import paper_engine as pe
+        sync_res = sbd.sync_all()
+        doc = pe.run_step()
+        _paper_sync_state.update({
+            "running": False,
+            "finished_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "last_result": {
+                "sync": sync_res,
+                "data_dates": doc.get("data_dates"),
+                "updated_at": doc.get("updated_at"),
+            },
+            "error": None,
+        })
+        log(f"模拟盘行情同步并推进完成：{doc.get('data_dates')}")
+    except Exception as e:
+        _paper_sync_state.update({
+            "running": False,
+            "finished_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "error": str(e),
+        })
+        log(f"模拟盘同步异常：{e}")
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -643,11 +684,70 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(res)
                 return
 
+            if path == "/api/paper/status":
+                import paper_engine as pe
+                doc = pe.get_status()
+                self.send_json({"ok": True, "data": doc, "sync_state": dict(_paper_sync_state)})
+                return
+
+            if path == "/api/paper/sync_status":
+                self.send_json({"ok": True, "sync_state": dict(_paper_sync_state)})
+                return
+
             self.send_json({"ok": False, "error": "Not Found"}, status=404)
         except ValueError as e:
             self.send_json({"ok": False, "error": str(e)}, status=400)
         except Exception as e:
             log(f"API 异常 {path}: {e}")
+            self.send_json({"ok": False, "error": str(e)}, status=500)
+
+    def do_POST(self):
+        parsed = urlparse(self.path)
+        path = parsed.path
+        try:
+            clen = int(self.headers.get("Content-Length") or "0")
+            raw = self.rfile.read(min(clen, 1024 * 64)) if clen > 0 else b"{}"
+            body = json.loads(raw.decode("utf-8")) if raw else {}
+            if not isinstance(body, dict):
+                body = {}
+
+            if path == "/api/paper/reset":
+                import paper_engine as pe
+                account = str(body.get("account") or "all").strip()
+                capital = float(body.get("initial_capital") or 1000000.0)
+                start_date = str(body.get("start_date") or "latest").strip()
+                if start_date not in ("latest", "today", "") and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", start_date):
+                    raise ValueError("起始日期格式须为 YYYY-MM-DD 或 latest")
+                with _paper_op_lock:
+                    if _paper_sync_state.get("running"):
+                        self.send_json({"ok": False, "error": "行情同步正在运行中，请稍后再重置"}, status=409)
+                        return
+                    doc = pe.run_reset(account=account, initial_capital=capital, start_date=start_date or "latest")
+                log(f"模拟盘重置完成：account={account}, capital={capital:.0f}, start={start_date}")
+                self.send_json({"ok": True, "data": doc, "sync_state": dict(_paper_sync_state)})
+                return
+
+            if path == "/api/paper/sync":
+                with _paper_op_lock:
+                    if _paper_sync_state.get("running"):
+                        self.send_json({"ok": True, "started": False, "message": "同步任务已在后台运行中", "sync_state": dict(_paper_sync_state)})
+                        return
+                    _paper_sync_state.update({
+                        "running": True,
+                        "started_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                        "finished_at": None,
+                        "error": None,
+                    })
+                    threading.Thread(target=_run_paper_sync_bg, daemon=True).start()
+                log("触发模拟盘后台行情同步与推进任务")
+                self.send_json({"ok": True, "started": True, "message": "已开始同步最新行情并推进模拟盘（约 30~50 秒）", "sync_state": dict(_paper_sync_state)})
+                return
+
+            self.send_json({"ok": False, "error": "Not Found"}, status=404)
+        except ValueError as e:
+            self.send_json({"ok": False, "error": str(e)}, status=400)
+        except Exception as e:
+            log(f"API POST 异常 {path}: {e}")
             self.send_json({"ok": False, "error": str(e)}, status=500)
 
 
